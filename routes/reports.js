@@ -13,7 +13,16 @@ const {
   drawReportHeader,
   drawFilterBox,
 } = require('../utils/pdfHelpers');
-const { formatDatePKT } = require('../utils/dateUtils');
+const { formatDatePKT, formatDateTimePKT } = require('../utils/dateUtils');
+const {
+  checkDateRange,
+  parseRange: parseProfitLossRange,
+  buildProfitLoss,
+  profitLossInvoices,
+  profitLossExpenses,
+  profitLossSegments,
+  fmt: fmtPL,
+} = require('../utils/profitLoss');
 
 // â”€â”€â”€ Shared PDF constants â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
@@ -32,6 +41,7 @@ router.get('/supplier-ledger', auth, async (req, res) => {
   try {
     const { supplier_id, from_date, to_date } = req.query;
     if (!supplier_id) return res.status(400).json({ message: 'Supplier ID required' });
+    checkDateRange(req.query);
 
     const [supplier] = await db.query('SELECT * FROM suppliers WHERE id=?', [supplier_id]);
     if (supplier.length === 0) return res.status(404).json({ message: 'Supplier not found' });
@@ -53,7 +63,7 @@ router.get('/supplier-ledger', auth, async (req, res) => {
     }
 
     res.json({ supplier: supplier[0], ledger, openingBalance });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 // â”€â”€â”€ Customer Ledger â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -62,6 +72,7 @@ router.get('/customer-ledger', auth, async (req, res) => {
   try {
     const { customer_id, from_date, to_date } = req.query;
     if (!customer_id) return res.status(400).json({ message: 'Customer ID required' });
+    checkDateRange(req.query);
 
     const [customer] = await db.query(`
       SELECT cu.*, ci.name as city_name, a.name as area_name, t.name as territory_name
@@ -89,7 +100,7 @@ router.get('/customer-ledger', auth, async (req, res) => {
     }
 
     res.json({ customer: customer[0], ledger, openingBalance });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 // â”€â”€â”€ PDF: Supplier Ledger â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -97,6 +108,8 @@ router.get('/customer-ledger', auth, async (req, res) => {
 router.get('/supplier-ledger/pdf', auth, async (req, res) => {
   try {
     const { supplier_id, from_date, to_date } = req.query;
+    if (!supplier_id) return res.status(400).json({ message: 'Supplier ID required' });
+    checkDateRange(req.query);
     const [supplier] = await db.query('SELECT * FROM suppliers WHERE id=?', [supplier_id]);
     if (supplier.length === 0) return res.status(404).json({ message: 'Not found' });
 
@@ -120,7 +133,7 @@ router.get('/supplier-ledger/pdf', auth, async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="supplier-ledger-${supplier_id}.pdf"`);
     generateLedgerPDF(res, { type: 'Supplier', entity: supplier[0], ledger, openingBalance, from_date, to_date, company });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 // â”€â”€â”€ PDF: Customer Ledger â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -128,6 +141,8 @@ router.get('/supplier-ledger/pdf', auth, async (req, res) => {
 router.get('/customer-ledger/pdf', auth, async (req, res) => {
   try {
     const { customer_id, from_date, to_date } = req.query;
+    if (!customer_id) return res.status(400).json({ message: 'Customer ID required' });
+    checkDateRange(req.query);
     const [customer] = await db.query(`
       SELECT cu.*, ci.name as city_name FROM customers cu
       LEFT JOIN cities ci ON cu.city_id = ci.id WHERE cu.id = ?`, [customer_id]);
@@ -153,7 +168,7 @@ router.get('/customer-ledger/pdf', auth, async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="customer-ledger-${customer_id}.pdf"`);
     generateLedgerPDF(res, { type: 'Customer', entity: customer[0], ledger, openingBalance, from_date, to_date, company });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 // â”€â”€â”€ generateLedgerPDF â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -322,7 +337,12 @@ function generateLedgerPDF(res, { type, entity, ledger, openingBalance, from_dat
   y += 18;
   doc.font('Helvetica-Bold').fontSize(10)
     .text(
-      `Closing Balance: PKR ${Math.abs(runningBalance).toFixed(2)} ${runningBalance >= 0 ? 'Receivable (Dr)' : 'Payable (Cr)'}`,
+      // Both ledgers are kept as amount outstanding (Dr = owed): a customer's
+      // Dr balance is receivable, a supplier's Dr balance is payable.
+      `Closing Balance: PKR ${Math.abs(runningBalance).toFixed(2)} ${
+        runningBalance >= 0
+          ? (type === 'Supplier' ? 'Payable (Dr)' : 'Receivable (Dr)')
+          : (type === 'Supplier' ? 'Advance to supplier (Cr)' : 'Advance from customer (Cr)')}`,
       left, y, { width: contentWidth, align: 'right', lineBreak: false }
     );
 
@@ -334,27 +354,36 @@ function generateLedgerPDF(res, { type, entity, ledger, openingBalance, from_dat
 // â”€â”€â”€ Sales report data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async function fetchSalesReportData({ from_date, to_date, salesman_id }) {
-  // NOTE: s.total_amount reflects the invoice's NET value â€” for invoices that had
-  // a "current invoice" return processed against them (unlocked branch in
-  // recoveries.js), total_amount is recalculated down to what's left after that
-  // return. So total_amount is the correct NET figure, not the gross sale value.
-  // Gross is reconstructed by adding back what was discounted/returned.
-
+  // One row per invoice (by invoice date). Sources — the same ones the Sale
+  // Summary and Profit & Loss use, so the three reports agree:
+  //   gross     = sales.total_amount (always = SUM(sale_items.total); an
+  //               invoice's total is never reduced by a return)
+  //   discount  = recovery-time discounts, SUM(recoveries.total_discount)
+  //   return    = SUM(return_items.return_amount) — the returned units
+  //               themselves, not the recovery header's total_return_amount
+  //               (a few legacy recoveries carry returned items with a 0
+  //               header; the Profit & Loss checks list those invoices)
+  //   net       = gross − discount − return
+  //   recovered = SUM(recoveries.net_collected)
   let sql = `
     SELECT s.id, s.date, s.invoice_no, c.name AS customer_name,
            e.name AS salesman_name,
-           s.total_amount AS gross_amount, 
-           COALESCE(r_agg.total_return_amount, 0) AS return_amount,
+           s.total_amount AS gross_amount,
+           COALESCE(ri_agg.return_amount, 0) AS return_amount,
            COALESCE(r_agg.total_discount, 0) AS discount,
-           (s.total_amount - COALESCE(r_agg.total_return_amount, 0) - COALESCE(r_agg.total_discount, 0)) AS net_amount,
+           (s.total_amount - COALESCE(ri_agg.return_amount, 0) - COALESCE(r_agg.total_discount, 0)) AS net_amount,
            COALESCE(r_agg.net_collected, 0) AS recovered_amount
     FROM sales s
     JOIN customers c ON s.customer_id = c.id
     LEFT JOIN employees e ON s.salesman_id = e.id
     LEFT JOIN (
-      SELECT sale_id, SUM(total_return_amount) AS total_return_amount, SUM(total_discount) AS total_discount, SUM(net_collected) AS net_collected
+      SELECT sale_id, SUM(total_discount) AS total_discount, SUM(net_collected) AS net_collected
       FROM recoveries GROUP BY sale_id
     ) r_agg ON r_agg.sale_id = s.id
+    LEFT JOIN (
+      SELECT sale_id, SUM(COALESCE(return_amount, 0)) AS return_amount
+      FROM return_items GROUP BY sale_id
+    ) ri_agg ON ri_agg.sale_id = s.id
     WHERE 1=1`;
   const params = [];
   if (from_date)   { sql += ' AND s.date >= ?'; params.push(from_date); }
@@ -368,9 +397,13 @@ async function fetchSalesReportData({ from_date, to_date, salesman_id }) {
 // â”€â”€â”€ Recovery report data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
-  // NOTE: s.total_amount is the invoice's NET value (see fetchSalesReportData
-  // above), so gross here is reconstructed by adding back what was recovered
-  // in cash plus what was given away as discount/return for this recovery event.
+  // One row per recovery entry (by recovery date). "Gross" is what the
+  // invoice still owed just before this entry: its total less the discount,
+  // returns and cash of every EARLIER recovery of the same invoice (date,
+  // then id) — including recoveries before the From date. (It used to start
+  // from the full invoice total at the first row inside the range, so a
+  // range that skipped earlier recoveries overstated what was pending.)
+  // Net pending = gross − this entry's discount, returns and cash.
   let sql = `
     SELECT
       r.id,
@@ -378,11 +411,15 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
       r.sale_id,
       c.name AS customer_name,
       s.invoice_no,
-      s.total_amount AS sale_total_amount,
       COALESCE(r.total_return_amount, 0) AS total_return_amount,
       COALESCE(r.total_discount, 0) AS total_discount,
       COALESCE(r.net_collected, 0) AS net_collected,
-      COALESCE(r.pending_amount, NULL) AS pending_amount
+      s.total_amount - COALESCE((
+        SELECT SUM(COALESCE(p.total_discount, 0) + COALESCE(p.total_return_amount, 0) + COALESCE(p.net_collected, 0))
+          FROM recoveries p
+         WHERE p.sale_id = r.sale_id
+           AND (p.date < r.date OR (p.date = r.date AND p.id < r.id))
+      ), 0) AS pending_before
     FROM recoveries r
     JOIN sales s ON r.sale_id = s.id
     JOIN customers c ON s.customer_id = c.id
@@ -409,44 +446,26 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
   sql += ' ORDER BY r.date ASC, r.id ASC';
 
   const [rows] = await db.query(sql, params);
+  const money2 = (n) => Math.round(parseFloat(n || 0) * 100) / 100;
 
-  // Post-process: compute sequential gross/net per sale_id (ordered by date)
-  const bySale = new Map();
-  for (const r of rows) {
-    const key = String(r.sale_id || '');
-    if (!bySale.has(key)) bySale.set(key, []);
-    bySale.get(key).push(r);
-  }
-
-  const out = [];
-  for (const [saleId, recs] of bySale.entries()) {
-    // sort by date then id just to be safe
-    recs.sort((a, b) => new Date(a.date) - new Date(b.date) || a.id - b.id);
-    let prevPending = parseFloat(recs[0].sale_total_amount) || 0; // initial gross = sale total
-    for (const r of recs) {
-      const discount = parseFloat(r.total_discount) || 0;
-      const ret = parseFloat(r.total_return_amount) || 0;
-      const recov = parseFloat(r.net_collected) || 0;
-      const gross = prevPending;
-      const net_pending = gross - discount - ret - recov;
-      prevPending = net_pending;
-
-      out.push({
-        id: r.id,
-        date: r.date,
-        sale_id: saleId,
-        invoice_no: r.invoice_no,
-        customer_name: r.customer_name,
-        gross_amount: gross,
-        discount: discount,
-        return_amount: ret,
-        recovered_amount: recov,
-        net_pending: net_pending,
-      });
-    }
-  }
-
-  return out;
+  return rows.map(r => {
+    const gross = money2(r.pending_before);
+    const discount = money2(r.total_discount);
+    const ret = money2(r.total_return_amount);
+    const recov = money2(r.net_collected);
+    return {
+      id: r.id,
+      date: r.date,
+      sale_id: String(r.sale_id || ''),
+      invoice_no: r.invoice_no,
+      customer_name: r.customer_name,
+      gross_amount: gross,
+      discount,
+      return_amount: ret,
+      recovered_amount: recov,
+      net_pending: money2(gross - discount - ret - recov),
+    };
+  });
 }
 
 
@@ -455,20 +474,22 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
 router.get('/sales-report', auth, async (req, res) => {
   try {
     const { from_date, to_date, salesman_id } = req.query;
+    checkDateRange(req.query);
     const rows = await fetchSalesReportData({ from_date, to_date, salesman_id: salesman_id || null });
     res.json({ rows });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 router.get('/recovery-report', auth, async (req, res) => {
   try {
     const { from_date, to_date, supplier_id } = req.query;
+    checkDateRange(req.query);
     const rows = await fetchRecoveryReportData({
       from_date, to_date,
       supplier_id: supplier_id || null,
     });
     res.json({ rows });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 // â”€â”€â”€ PDF endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -476,6 +497,7 @@ router.get('/recovery-report', auth, async (req, res) => {
 router.get('/sales-report/pdf', auth, async (req, res) => {
   try {
     const { from_date, to_date, salesman_id } = req.query;
+    checkDateRange(req.query);
     const rows = await fetchSalesReportData({ from_date, to_date, salesman_id: salesman_id || null });
     const [[company]] = await db.query('SELECT * FROM company_settings WHERE id=1');
 
@@ -488,12 +510,13 @@ router.get('/sales-report/pdf', auth, async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="sales-report.pdf"');
     generateSalesReportPDF(res, { rows, from_date, to_date, salesmanLabel, company });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 router.get('/recovery-report/pdf', auth, async (req, res) => {
   try {
     const { from_date, to_date, supplier_id } = req.query;
+    checkDateRange(req.query);
     const rows = await fetchRecoveryReportData({
       from_date, to_date,
       supplier_id: supplier_id || null,
@@ -509,7 +532,7 @@ router.get('/recovery-report/pdf', auth, async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="recovery-report.pdf"');
     generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabel, company });
-  } catch (err) { res.status(500).json({ message: err.message }); }
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
 // â”€â”€â”€ generateSalesReportPDF â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -643,7 +666,7 @@ function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabe
   y = drawFilterBox(doc, {
     left, contentWidth, y,
     filters: [
-      `Period: ${from_date || 'Beginning'}  to  ${to_date || 'Present'}`,
+      `Period: ${from_date ? formatDatePKT(from_date) : 'Beginning'}  to  ${to_date ? formatDatePKT(to_date) : 'Present'}`,
       `Supplier: ${supplierLabel}`,
     ],
   });
@@ -653,11 +676,11 @@ function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabe
     { label: 'Date',           w: 56 },
     { label: 'Invoice',        w: 60 },
     { label: 'Customer',       w: 'flex' },
-    { label: 'Gross Pending',  w: 64, align: 'right' },
-    { label: 'Disc.',          w: 58, align: 'right' },
-    { label: 'Return',         w: 58, align: 'right' },
-    { label: 'Recovered',      w: 64, align: 'right' },
-    { label: 'Pending',        w: 72, align: 'right' },
+    { label: 'Pending Before', w: 74, align: 'right' },
+    { label: 'Disc.',          w: 50, align: 'right' },
+    { label: 'Return',         w: 54, align: 'right' },
+    { label: 'Recovered',      w: 60, align: 'right' },
+    { label: 'Pending After',  w: 72, align: 'right' },
   ]);
 
   const pageBottom = getPdfContentBottom(doc);
@@ -673,7 +696,18 @@ function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabe
   }
 
   y = drawHdr(y);
+  // Discount / return / recovered add up across rows. Pending does not: an
+  // invoice recovered in several entries has several rows, so the totals
+  // take its pending before its FIRST row and after its LAST row here.
   const totals = { gross: 0, rec: 0, disc: 0, ret: 0, pending: 0 };
+  const firstRow = new Map(), lastRow = new Map();
+  rows.forEach(r => {
+    if (!firstRow.has(r.sale_id)) firstRow.set(r.sale_id, r);
+    lastRow.set(r.sale_id, r);
+  });
+  const paisa = (v) => Math.round((parseFloat(v) || 0) * 100);
+  totals.gross   = [...firstRow.values()].reduce((s2, r) => s2 + paisa(r.gross_amount), 0) / 100;
+  totals.pending = [...lastRow.values()].reduce((s2, r) => s2 + paisa(r.net_pending), 0) / 100;
 
   rows.forEach((row, i) => {
     const gross   = parseFloat(row.gross_amount)    || 0;
@@ -681,7 +715,7 @@ function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabe
     const ret     = parseFloat(row.return_amount)   || 0;
     const rec     = parseFloat(row.recovered_amount)|| 0;
     const pending = parseFloat(row.net_pending)     || 0;
-    totals.gross += gross; totals.rec += rec; totals.ret += ret; totals.disc += disc; totals.pending += pending;
+    totals.rec += rec; totals.ret += ret; totals.disc += disc;
 
     const srStr      = String(i + 1);
     const dateStr    = formatDatePKT(row.date);
@@ -727,7 +761,7 @@ function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabe
   y = ensureSpace(doc, y, 24);
 
   doc.font('Helvetica-Bold').fontSize(TABLE_FONT_SIZE);
-  doc.text('TOTAL',                    cols[3].x + 2, y, { width: cols[3].w - 4,  lineBreak: false });
+  doc.text('TOTAL (pending per invoice)', cols[3].x + 2, y, { width: cols[3].w - 4,  lineBreak: false });
   doc.text(totals.gross.toFixed(2),    cols[4].x + 2, y, { width: cols[4].w - 4, align: 'right', lineBreak: false });
   doc.text(totals.disc.toFixed(2),     cols[5].x + 2, y, { width: cols[5].w - 4, align: 'right', lineBreak: false });
   doc.text(totals.ret.toFixed(2),      cols[6].x + 2, y, { width: cols[6].w - 4, align: 'right', lineBreak: false });
@@ -804,7 +838,7 @@ function parseCsvIds(v, idKind = 'numeric') {
   const uniq = [];
   const seen = new Set();
   for (const it of raw) {
-    if (!pattern.test(it)) throw new Error(`Invalid id in filter list: ${it}`);
+    if (!pattern.test(it)) throw Object.assign(new Error(`Invalid id in filter list: ${it}`), { status: 400 });
     if (seen.has(it)) continue;
     seen.add(it);
     uniq.push(it);
@@ -928,6 +962,7 @@ router.get('/sale-summary', auth, async (req, res) => {
       company_ids,
       product_ids,
     } = req.query;
+    checkDateRange(req.query);
     const layers = parseSaleSummaryLayers(layersParam);
     const filters = {
       salesman_ids: parseCsvIds(salesman_ids),
@@ -955,6 +990,7 @@ router.get('/sale-summary/pdf', auth, async (req, res) => {
       company_ids,
       product_ids,
     } = req.query;
+    checkDateRange(req.query);
     const layers = parseSaleSummaryLayers(layersParam);
     const valueColumns = parseSaleSummaryValueColumns(value_cols);
     const maxValueColumns = Math.max(0, 10 - layers.length);
@@ -1590,6 +1626,7 @@ async function fetchSaleAndStockReportData({ from_date, to_date, company_id }) {
 router.get('/sale-stock-report', auth, async (req, res) => {
   try {
     const { from_date, to_date, company_id } = req.query;
+    checkDateRange(req.query, { required: true });
     const rows = await fetchSaleAndStockReportData({
       from_date, to_date,
       company_id: company_id || null,
@@ -1603,6 +1640,7 @@ router.get('/sale-stock-report', auth, async (req, res) => {
 router.get('/sale-stock-report/pdf', auth, async (req, res) => {
   try {
     const { from_date, to_date, company_id, stock_mode } = req.query;
+    checkDateRange(req.query, { required: true });
     const rows = await fetchSaleAndStockReportData({
       from_date, to_date,
       company_id: company_id || null,
@@ -1869,6 +1907,7 @@ async function fetchBatchActivityData({ product_id, batch_no, from_date, to_date
 router.get('/batch-activity', auth, async (req, res) => {
   try {
     const { product_id, batch_no, from_date, to_date } = req.query;
+    checkDateRange(req.query);
     const data = await fetchBatchActivityData({ product_id, batch_no, from_date, to_date });
     res.json(data);
   } catch (err) {
@@ -1879,6 +1918,7 @@ router.get('/batch-activity', auth, async (req, res) => {
 router.get('/batch-activity/pdf', auth, async (req, res) => {
   try {
     const { product_id, batch_no, from_date, to_date } = req.query;
+    checkDateRange(req.query);
     const data = await fetchBatchActivityData({ product_id, batch_no, from_date, to_date });
     const [[company]] = await db.query('SELECT * FROM company_settings WHERE id=1');
 
@@ -2168,9 +2208,11 @@ async function fetchProductSalesData({ from_date, to_date, group_by = 'company',
   });
 }
 
-router.get('/product-sales', auth, async (req, res) => {
+// The Reports screen calls /profit-report; /product-sales is the older name.
+router.get(['/product-sales', '/profit-report'], auth, async (req, res) => {
   try {
     const { from_date, to_date, group_by, entity_ids } = req.query;
+    checkDateRange(req.query, { required: true });
     const groupBy = group_by || 'company';
     const rows = await fetchProductSalesData({
       from_date,
@@ -2184,9 +2226,10 @@ router.get('/product-sales', auth, async (req, res) => {
   }
 });
 
-router.get('/product-sales/pdf', auth, async (req, res) => {
+router.get(['/product-sales/pdf', '/profit-report/pdf'], auth, async (req, res) => {
   try {
     const { from_date, to_date, group_by, entity_ids } = req.query;
+    checkDateRange(req.query, { required: true });
     const groupBy = group_by || 'company';
     const ids = parseCsvIds(entity_ids, groupBy === 'company' ? 'company' : 'numeric');
     const rows = await fetchProductSalesData({
@@ -2323,6 +2366,339 @@ function generateProductSalesPDF(res, { rows, from_date, to_date, groupBy, selec
   doc.text(totals.revenue.toFixed(2),        cols[2].x + 2, y, { width: cols[2].w - 4, align: 'right', lineBreak: false });
   doc.text(totals.cogs.toFixed(2),           cols[3].x + 2, y, { width: cols[3].w - 4, align: 'right', lineBreak: false });
   doc.text(totals.gross_profit.toFixed(2),   cols[4].x + 2, y, { width: cols[4].w - 4, align: 'right', lineBreak: false });
+
+  stampPdfFootersOnAllPages(doc, footerOpts);
+  doc.flushPages();
+  doc.end();
+}
+
+
+// ─── Profit & Loss ─────────────────────────────────────────────────────────
+//
+// The whole company's statement for a From – To range. Every rule and
+// formula lives in utils/profitLoss.js (one place, shared by the screen, the
+// details and the PDF):
+//
+//   GET /profit-loss                     the statement and its checks
+//   GET /profit-loss/details?kind=invoices[&only=missing_cost|line_tax|late]
+//   GET /profit-loss/details?kind=expenses&type_id=<id|none>
+//   GET /profit-loss/pdf
+//   GET /profit-loss/segments?group_by=company|salesman[&entity_ids=…]
+//                                        gross profit by company / salesman
+//   GET /profit-loss/segments/pdf
+
+router.get('/profit-loss', auth, async (req, res) => {
+  try {
+    const range = parseProfitLossRange(req.query);
+    res.json(await buildProfitLoss(db, range));
+  } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'The Profit & Loss report could not be produced. Try again.' });
+  }
+});
+
+router.get('/profit-loss/details', auth, async (req, res) => {
+  try {
+    const range = parseProfitLossRange(req.query);
+    if (req.query.kind === 'invoices') {
+      return res.json({ rows: await profitLossInvoices(db, range, req.query.only || null) });
+    }
+    if (req.query.kind === 'expenses') {
+      return res.json({ rows: await profitLossExpenses(db, range, req.query.type_id) });
+    }
+    res.status(400).json({ message: 'Unknown details kind.' });
+  } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'The details could not be loaded. Try again.' });
+  }
+});
+
+router.get('/profit-loss/pdf', auth, async (req, res) => {
+  try {
+    const range = parseProfitLossRange(req.query);
+    const statement = await buildProfitLoss(db, range);
+    const [[company]] = await db.query('SELECT * FROM company_settings WHERE id=1');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="profit-and-loss-${range.from}-to-${range.to}.pdf"`);
+    generateProfitLossPDF(res, { statement, company });
+  } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'The PDF could not be produced. Try again.' });
+  }
+});
+
+/** The range, grouping and selection of a segments request, checked. */
+function parseSegmentsQuery(query) {
+  const range = parseProfitLossRange(query);
+  const groupBy = query.group_by || 'company';
+  if (!['company', 'salesman'].includes(groupBy)) {
+    throw Object.assign(new Error('Group by company or salesman.'), { status: 400 });
+  }
+  return { range, groupBy, ids: parseCsvIds(query.entity_ids, groupBy === 'company' ? 'company' : 'numeric') };
+}
+
+router.get('/profit-loss/segments', auth, async (req, res) => {
+  try {
+    const { range, groupBy, ids } = parseSegmentsQuery(req.query);
+    res.json(await profitLossSegments(db, range, groupBy, ids));
+  } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'The report could not be produced. Try again.' });
+  }
+});
+
+router.get('/profit-loss/segments/pdf', auth, async (req, res) => {
+  try {
+    const { range, groupBy, ids } = parseSegmentsQuery(req.query);
+    const data = await profitLossSegments(db, range, groupBy, ids);
+    const [[company]] = await db.query('SELECT * FROM company_settings WHERE id=1');
+    let selectedLabel = 'All';
+    if (ids.length) {
+      const table = groupBy === 'company' ? 'companies' : 'employees';
+      const [named] = await db.query(
+        `SELECT name FROM ${table} WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name ASC`, ids);
+      selectedLabel = named.map(r => r.name).filter(Boolean).join(', ') || 'Selected';
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition',
+      `attachment; filename="gross-profit-by-${groupBy}-${range.from}-to-${range.to}.pdf"`);
+    generateProfitSegmentsPDF(res, { data, selectedLabel, company });
+  } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ message: err.status ? err.message : 'The PDF could not be produced. Try again.' });
+  }
+});
+
+// ─── generateProfitLossPDF ─────────────────────────────────────────────────
+//
+// A statement, not a register: Particulars | Amount (PKR) | % of net sales.
+// Section headings, indented lines, bold totals with a rule above the
+// amount, and the bottom line between a full rule and a double rule.
+// Deductions and losses are shown in brackets. Checks that did not pass are
+// printed as notes under the statement. Same header, filter box, footer and
+// table typography (TABLE_*) as every other report.
+function generateProfitLossPDF(res, { statement: st, company }) {
+  const doc = new PDFDocument({ margin: 40, size: 'A4', bufferPages: true });
+  doc.pipe(res);
+
+  const companyName = company?.name || 'Medivance';
+  const left = 40, right = doc.page.width - 40, contentWidth = right - left;
+  const footerOpts  = { left, right, contentWidth, companyName };
+
+  let y = drawReportHeader(doc, {
+    company, title: 'PROFIT AND LOSS',
+    subtitle: 'Statement of profit or loss',
+    left, right, contentWidth,
+  });
+
+  y = drawFilterBox(doc, {
+    left, contentWidth, y,
+    filters: [
+      `Period: ${formatDatePKT(st.from_date)}  to  ${formatDatePKT(st.to_date)}`,
+      `Invoices: ${st.invoices.toLocaleString('en-US')} (${st.invoice_lines.toLocaleString('en-US')} lines)`,
+      `Figures as of: ${formatDateTimePKT(st.generated_at)}`,
+    ],
+  });
+
+  const cols = buildPdfColumns(left, contentWidth, [
+    { label: 'Particulars',     w: 'flex' },
+    { label: 'Amount (PKR)',    w: 120, align: 'right' },
+    { label: '% of net sales',  w: 84,  align: 'right' },
+  ]);
+  const amountText = (n, bracket) => {
+    const v = Number(n || 0);
+    return bracket || v < 0 ? `(${fmtPL(Math.abs(v))})` : fmtPL(v);
+  };
+  const pctText = (p) => (p === null || p === undefined ? '' : `${p.toFixed(1)}%`);
+
+  const r = st.revenue, c = st.cost_of_sales, pc = st.percent_of_net_sales;
+  const rows = [
+    { kind: 'head', text: 'REVENUE' },
+    { kind: 'item', text: 'Gross sales', amount: r.gross_sales },
+    { kind: 'item', text: 'Less: Trade discounts', amount: r.trade_discounts, bracket: true },
+    { kind: 'item', text: 'Less: Sales returns', amount: r.sales_returns, bracket: true },
+    { kind: 'item', text: 'Less: Discounts allowed on recovery', amount: r.recovery_discounts, bracket: true },
+    { kind: 'item', text: 'Less: Sales tax', amount: r.sales_tax, bracket: true },
+    { kind: 'total', text: 'NET SALES', amount: r.net_sales, pct: pc.net_sales },
+    { kind: 'gap' },
+    { kind: 'head', text: 'COST OF SALES' },
+    { kind: 'item', text: 'Cost of goods sold', amount: c.goods_sold },
+    { kind: 'item', text: 'Cost of bonus (free) units', amount: c.bonus_units },
+    { kind: 'item', text: 'Less: Cost of goods returned', amount: c.goods_returned, bracket: true },
+    { kind: 'total', text: 'COST OF SALES', amount: c.total, pct: pc.cost_of_sales },
+    { kind: 'gap' },
+    { kind: 'total', text: 'GROSS PROFIT', amount: st.gross_profit, pct: pc.gross_profit, strong: true },
+    { kind: 'gap' },
+    { kind: 'head', text: 'OPERATING EXPENSES' },
+    ...(st.expenses.lines.length
+      ? st.expenses.lines.map(e => ({ kind: 'item', text: e.name, amount: e.amount }))
+      : [{ kind: 'item', text: 'No expenses in this period', amount: 0 }]),
+    { kind: 'total', text: 'TOTAL OPERATING EXPENSES', amount: st.expenses.total, pct: pc.expenses },
+    { kind: 'gap' },
+    { kind: 'grand', text: st.net_profit < 0 ? 'NET LOSS' : 'NET PROFIT', amount: st.net_profit, pct: pc.net_profit },
+  ];
+
+  const pageBottom = getPdfContentBottom(doc);
+  function drawHdr(yy) {
+    doc.moveTo(left, yy).lineTo(right, yy).lineWidth(1).strokeColor('#000').stroke();
+    doc.font('Helvetica-Bold').fontSize(TABLE_HDR_FONT_SIZE).fillColor('#000');
+    cols.forEach(col =>
+      doc.text(col.label, col.x + 2, yy + TABLE_TOP_PAD, { width: col.w - 4, align: col.align, lineBreak: false })
+    );
+    doc.moveTo(left, yy + TABLE_HDR_H).lineTo(right, yy + TABLE_HDR_H).stroke();
+    return yy + TABLE_HDR_H + 4;
+  }
+  y = drawHdr(y);
+
+  rows.forEach(row => {
+    if (row.kind === 'gap') { y += 6; return; }
+    const bold = row.kind !== 'item';
+    const indent = row.kind === 'item' ? 14 : 0;
+    doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(TABLE_FONT_SIZE);
+    const rowH = measureRowHeight(doc, [{ text: row.text, width: cols[0].w - 4 - indent }], TABLE_MIN_ROW);
+    if (y + rowH + 6 > pageBottom) { doc.addPage(); y = drawHdr(doc.page.margins.top); }
+
+    if (row.kind === 'total') {
+      doc.moveTo(cols[1].x + 8, y).lineTo(right, y).lineWidth(0.5).stroke();
+    } else if (row.kind === 'grand') {
+      doc.moveTo(left, y).lineTo(right, y).lineWidth(1).stroke();
+    }
+    doc.fillColor('#000');
+    doc.text(row.text, cols[0].x + 2 + indent, y + TABLE_TOP_PAD, { width: cols[0].w - 4 - indent });
+    if (row.kind !== 'head') {
+      doc.text(amountText(row.amount, row.bracket), cols[1].x + 2, y + TABLE_TOP_PAD,
+        { width: cols[1].w - 4, align: 'right', lineBreak: false });
+      doc.text(pctText(row.pct), cols[2].x + 2, y + TABLE_TOP_PAD,
+        { width: cols[2].w - 4, align: 'right', lineBreak: false });
+    }
+    y += rowH;
+    if (row.kind === 'grand') {
+      doc.moveTo(cols[1].x + 8, y).lineTo(right, y).lineWidth(0.5).stroke();
+      doc.moveTo(cols[1].x + 8, y + 2).lineTo(right, y + 2).lineWidth(0.5).stroke();
+      y += 4;
+    }
+  });
+
+  // Checks that did not pass, as notes.
+  const notes = st.checks.filter(ch => !ch.ok);
+  y += 14;
+  y = ensureSpace(doc, y, 40);
+  doc.font('Helvetica-Bold').fontSize(TABLE_FONT_SIZE).fillColor('#000')
+    .text(notes.length ? 'Notes' : 'Checks', left, y, { width: contentWidth });
+  y = doc.y + 4;
+  const noteLines = notes.length
+    ? notes.map(ch => `${ch.topic || ch.title}: ${ch.detail}`)
+    : ['All checks passed: the figures agree with the Profit Report, Sale Summary and Tax Ledger, every line has a cost and every expense has a type.'];
+  noteLines.forEach(text => {
+    doc.font('Helvetica').fontSize(TABLE_FONT_SIZE);
+    const h = doc.heightOfString(`• ${text}`, { width: contentWidth - 10 });
+    y = ensureSpace(doc, y, h + 4);
+    doc.text(`• ${text}`, left + 4, y, { width: contentWidth - 10 });
+    y = doc.y + 3;
+  });
+
+  stampPdfFootersOnAllPages(doc, footerOpts);
+  doc.flushPages();
+  doc.end();
+}
+
+// ─── generateProfitSegmentsPDF ─────────────────────────────────────────────
+//
+// Gross profit by company or salesman: the Profit & Loss statement's Net
+// sales, Cost of sales and Gross profit split into groups. Same header,
+// filter box, column table, TABLE_* typography and TOTAL row as the other
+// registers. Losses are shown in brackets.
+function generateProfitSegmentsPDF(res, { data, selectedLabel, company }) {
+  const doc = new PDFDocument({ margin: 40, size: 'A4', bufferPages: true });
+  doc.pipe(res);
+
+  const companyName = company?.name || 'Medivance';
+  const left = 40, right = doc.page.width - 40, contentWidth = right - left;
+  const footerOpts  = { left, right, contentWidth, companyName };
+  const byCompany = data.group_by === 'company';
+
+  let y = drawReportHeader(doc, {
+    company, title: 'GROSS PROFIT',
+    subtitle: `By ${byCompany ? 'Company' : 'Salesman'}`,
+    left, right, contentWidth,
+  });
+
+  y = drawFilterBox(doc, {
+    left, contentWidth, y,
+    filters: [
+      `Period: ${formatDatePKT(data.from_date)}  to  ${formatDatePKT(data.to_date)}`,
+      `${byCompany ? 'Companies' : 'Salesmen'}: ${selectedLabel}`,
+      `Figures as of: ${formatDateTimePKT(data.generated_at)}`,
+    ],
+  });
+
+  const cols = buildPdfColumns(left, contentWidth, [
+    { label: 'Sr',             w: 20 },
+    { label: byCompany ? 'Company' : 'Salesman', w: 'flex' },
+    { label: 'Invoices',       w: 46, align: 'right' },
+    { label: 'Net Sales',      w: 80, align: 'right' },
+    { label: 'Cost of Sales',  w: 80, align: 'right' },
+    { label: 'Gross Profit',   w: 80, align: 'right' },
+    { label: 'Margin',         w: 42, align: 'right' },
+    { label: 'Share',          w: 40, align: 'right' },
+  ]);
+  const money = (n) => (Number(n) < 0 ? `(${fmtPL(Math.abs(Number(n)))})` : fmtPL(n));
+  const pct = (p) => (p === null || p === undefined ? '\u2014' : `${p.toFixed(1)}%`);
+
+  const pageBottom = getPdfContentBottom(doc);
+  function drawHdr(yy) {
+    doc.moveTo(left, yy).lineTo(right, yy).lineWidth(1).strokeColor('#000').stroke();
+    doc.font('Helvetica-Bold').fontSize(TABLE_HDR_FONT_SIZE).fillColor('#000');
+    cols.forEach(c =>
+      doc.text(c.label, c.x + 2, yy + TABLE_TOP_PAD, { width: c.w - 4, align: c.align, lineBreak: false })
+    );
+    doc.moveTo(left, yy + TABLE_HDR_H).lineTo(right, yy + TABLE_HDR_H).stroke();
+    return yy + TABLE_HDR_H;
+  }
+  const cells = (row, i) => [
+    i === null ? '' : String(i + 1),
+    i === null ? 'TOTAL' : `${row.group_name}${row.missing_cost_lines ? ' *' : ''}`,
+    Number(row.invoices || 0).toLocaleString('en-US'),
+    money(row.net_sales), money(row.cost_of_sales), money(row.gross_profit),
+    pct(row.margin_pct), pct(row.share_pct),
+  ];
+
+  y = drawHdr(y);
+  data.rows.forEach((row, i) => {
+    const texts = cells(row, i);
+    doc.font('Helvetica').fontSize(TABLE_FONT_SIZE);
+    const rowH = measureRowHeight(doc, texts.map((t, k) => ({ text: t, width: cols[k].w - 4 })), TABLE_MIN_ROW);
+    if (y + rowH > pageBottom) { doc.addPage(); y = doc.page.margins.top; y = drawHdr(y); }
+    doc.font('Helvetica').fontSize(TABLE_FONT_SIZE).fillColor('#000');
+    texts.forEach((t, k) => doc.text(t, cols[k].x + 2, y + TABLE_TOP_PAD,
+      k === 1 ? { width: cols[k].w - 4 } : { width: cols[k].w - 4, align: cols[k].align, lineBreak: false }));
+    y += rowH;
+  });
+
+  doc.moveTo(left, y).lineTo(right, y).stroke();
+  y += 8;
+  y = ensureSpace(doc, y, 24);
+  doc.font('Helvetica-Bold').fontSize(TABLE_FONT_SIZE).fillColor('#000');
+  cells(data.totals, null).forEach((t, k) => {
+    if (k === 0) return;
+    doc.text(t, cols[k].x + 2, y, { width: cols[k].w - 4, align: cols[k].align, lineBreak: false });
+  });
+  y += 22;
+
+  const notes = [
+    'Net Sales, Cost of Sales and Gross Profit are worked out exactly as in the Profit & Loss statement; operating expenses are not shared out, so this report stops at gross profit.',
+    'Margin = gross profit as a % of the row\'s net sales. Share = the row\'s net sales as a % of the whole company\'s net sales for the period.',
+  ];
+  if (data.totals.missing_cost_lines) {
+    notes.push(`* ${data.totals.missing_cost_lines} invoice line(s) have no recorded cost, so their cost counts as 0 and gross profit is overstated for those rows.`);
+  }
+  notes.forEach(text => {
+    doc.font('Helvetica').fontSize(7.5);
+    const h = doc.heightOfString(text, { width: contentWidth });
+    y = ensureSpace(doc, y, h + 4);
+    doc.fillColor('#333').text(text, left, y, { width: contentWidth });
+    y = doc.y + 3;
+  });
 
   stampPdfFootersOnAllPages(doc, footerOpts);
   doc.flushPages();
