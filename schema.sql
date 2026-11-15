@@ -2,7 +2,7 @@
 -- MySQL Workbench Migration
 -- Migrated Schemata: medivance
 -- Source Schemata: medivance
--- Created: Sun Sep 20 03:29:34 2026
+-- Created: Sat Nov 14 05:12:15 2026
 -- Workbench Version: 8.0.36
 -- ----------------------------------------------------------------------------
 
@@ -29,7 +29,191 @@ CREATE TABLE IF NOT EXISTS `medivance`.`areas` (
     REFERENCES `medivance`.`cities` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 26
+AUTO_INCREMENT = 31
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.asset_code_counter
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`asset_code_counter` (
+  `id` TINYINT NOT NULL,
+  `last_no` INT NOT NULL,
+  PRIMARY KEY (`id`))
+ENGINE = InnoDB
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.asset_owners
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`asset_owners` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(60) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_asset_owners_name` (`name` ASC) VISIBLE)
+ENGINE = InnoDB
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.asset_reasons
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`asset_reasons` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_asset_reasons_name` (`name` ASC) VISIBLE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 9
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.asset_types
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`asset_types` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_asset_types_name` (`name` ASC) VISIBLE)
+ENGINE = InnoDB
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.asset_value_log
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`asset_value_log` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `asset_id` INT NOT NULL,
+  `kind` ENUM('added', 'edited', 'revalued', 'split') NOT NULL,
+  `valued_on` DATE NOT NULL,
+  `qty` INT NOT NULL,
+  `total_value` DECIMAL(14,2) NOT NULL,
+  `previous_total` DECIMAL(14,2) NULL DEFAULT NULL,
+  `note` VARCHAR(200) NULL DEFAULT NULL,
+  `created_by` INT NULL DEFAULT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  INDEX `idx_asset_value_log_asset` (`asset_id` ASC, `valued_on` ASC, `id` ASC) VISIBLE,
+  INDEX `fk_asset_value_log_user` (`created_by` ASC) VISIBLE,
+  CONSTRAINT `fk_asset_value_log_asset`
+    FOREIGN KEY (`asset_id`)
+    REFERENCES `medivance`.`assets` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_asset_value_log_user`
+    FOREIGN KEY (`created_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL)
+ENGINE = InnoDB
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.assets
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`assets` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(12) NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `serial_no` VARCHAR(60) NULL DEFAULT NULL,
+  `asset_type_id` INT NOT NULL,
+  `owner_id` INT NOT NULL,
+  `qty` INT NOT NULL,
+  `unit_value` DECIMAL(14,2) NOT NULL,
+  `total_value` DECIMAL(14,2) NOT NULL,
+  `value_as_of` DATE NOT NULL,
+  `purchase_date` DATE NULL DEFAULT NULL,
+  `description` VARCHAR(500) NULL DEFAULT NULL,
+  `status` ENUM('active', 'retired') NOT NULL DEFAULT 'active',
+  `reason_id` INT NULL DEFAULT NULL,
+  `retired_on` DATE NULL DEFAULT NULL,
+  `retirement_note` VARCHAR(200) NULL DEFAULT NULL,
+  `split_from_id` INT NULL DEFAULT NULL,
+  `created_by` INT NULL DEFAULT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_by` INT NULL DEFAULT NULL,
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_assets_code` (`code` ASC) VISIBLE,
+  INDEX `idx_assets_type` (`asset_type_id` ASC) VISIBLE,
+  INDEX `idx_assets_owner` (`owner_id` ASC) VISIBLE,
+  INDEX `idx_assets_split_from` (`split_from_id` ASC) VISIBLE,
+  INDEX `fk_assets_created_by` (`created_by` ASC) VISIBLE,
+  INDEX `fk_assets_updated_by` (`updated_by` ASC) VISIBLE,
+  INDEX `idx_assets_reason` (`reason_id` ASC) VISIBLE,
+  CONSTRAINT `fk_assets_created_by`
+    FOREIGN KEY (`created_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_assets_owner`
+    FOREIGN KEY (`owner_id`)
+    REFERENCES `medivance`.`asset_owners` (`id`)
+    ON DELETE RESTRICT,
+  CONSTRAINT `fk_assets_reason`
+    FOREIGN KEY (`reason_id`)
+    REFERENCES `medivance`.`asset_reasons` (`id`)
+    ON DELETE RESTRICT,
+  CONSTRAINT `fk_assets_split_from`
+    FOREIGN KEY (`split_from_id`)
+    REFERENCES `medivance`.`assets` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_assets_type`
+    FOREIGN KEY (`asset_type_id`)
+    REFERENCES `medivance`.`asset_types` (`id`)
+    ON DELETE RESTRICT,
+  CONSTRAINT `fk_assets_updated_by`
+    FOREIGN KEY (`updated_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL)
+ENGINE = InnoDB
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.attendance_areas
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`attendance_areas` (
+  `attendance_id` INT NOT NULL,
+  `area_id` INT NOT NULL,
+  PRIMARY KEY (`attendance_id`, `area_id`),
+  INDEX `fk_aa_area` (`area_id` ASC) VISIBLE,
+  CONSTRAINT `fk_aa_area`
+    FOREIGN KEY (`area_id`)
+    REFERENCES `medivance`.`areas` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_aa_attendance`
+    FOREIGN KEY (`attendance_id`)
+    REFERENCES `medivance`.`attendance_records` (`id`)
+    ON DELETE CASCADE)
+ENGINE = InnoDB
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.attendance_records
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`attendance_records` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `employee_id` INT NOT NULL,
+  `date` DATE NOT NULL,
+  `status` ENUM('P', 'A') NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_employee_date` (`employee_id` ASC, `date` ASC) VISIBLE,
+  INDEX `idx_attendance_date` (`date` ASC) VISIBLE,
+  CONSTRAINT `fk_att_employee`
+    FOREIGN KEY (`employee_id`)
+    REFERENCES `medivance`.`hr_employees` (`id`)
+    ON DELETE CASCADE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 296
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -51,7 +235,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`audit_logs` (
   INDEX `idx_al_module` (`module` ASC) VISIBLE,
   INDEX `idx_al_created` (`created_at` ASC) VISIBLE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 4638
+AUTO_INCREMENT = 8801
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -65,7 +249,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`cities` (
   PRIMARY KEY (`id`),
   UNIQUE INDEX `uq_city_name` (`name` ASC) VISIBLE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 6
+AUTO_INCREMENT = 7
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -123,7 +307,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`customer_ledger` (
     FOREIGN KEY (`customer_id`)
     REFERENCES `medivance`.`customers` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 2374
+AUTO_INCREMENT = 4804
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -164,7 +348,33 @@ CREATE TABLE IF NOT EXISTS `medivance`.`customers` (
     REFERENCES `medivance`.`territories` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
-AUTO_INCREMENT = 445
+AUTO_INCREMENT = 567
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.departments
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`departments` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(200) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_department_name` (`name` ASC) VISIBLE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 6
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.designations
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`designations` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(200) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_designation_name` (`name` ASC) VISIBLE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 6
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -177,11 +387,20 @@ CREATE TABLE IF NOT EXISTS `medivance`.`employees` (
   `cnic` VARCHAR(20) NULL DEFAULT NULL,
   `phone` VARCHAR(50) NULL DEFAULT NULL,
   `role` ENUM('Salesman', 'Supplier') NOT NULL,
+  `status` ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+  `deactivated_at` DATETIME NULL DEFAULT NULL,
+  `deactivated_by` INT NULL DEFAULT NULL,
   `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`))
+  PRIMARY KEY (`id`),
+  INDEX `idx_employees_status` (`status` ASC) VISIBLE,
+  INDEX `fk_employees_deactivated_by` (`deactivated_by` ASC) VISIBLE,
+  CONSTRAINT `fk_employees_deactivated_by`
+    FOREIGN KEY (`deactivated_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL)
 ENGINE = InnoDB
-AUTO_INCREMENT = 10
+AUTO_INCREMENT = 14
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -195,6 +414,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`expense_types` (
   PRIMARY KEY (`id`),
   UNIQUE INDEX `uq_expense_type_name` (`name` ASC) VISIBLE)
 ENGINE = InnoDB
+AUTO_INCREMENT = 7
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -211,11 +431,14 @@ CREATE TABLE IF NOT EXISTS `medivance`.`finance` (
   `customer_id` INT NULL DEFAULT NULL,
   `amount` DECIMAL(12,2) NULL DEFAULT '0.00',
   `payment_type` VARCHAR(50) NULL DEFAULT NULL,
+  `payroll_run_id` INT NULL DEFAULT NULL,
   `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_finance_payroll_run` (`payroll_run_id` ASC) VISIBLE,
   INDEX `fk_fin_expense_type` (`expense_type_id` ASC) VISIBLE,
   INDEX `fk_fin_supplier` (`supplier_id` ASC) VISIBLE,
   INDEX `fk_fin_customer` (`customer_id` ASC) VISIBLE,
+  INDEX `idx_finance_category_date` (`category` ASC, `date` ASC) VISIBLE,
   CONSTRAINT `fk_fin_customer`
     FOREIGN KEY (`customer_id`)
     REFERENCES `medivance`.`customers` (`id`)
@@ -227,9 +450,75 @@ CREATE TABLE IF NOT EXISTS `medivance`.`finance` (
   CONSTRAINT `fk_fin_supplier`
     FOREIGN KEY (`supplier_id`)
     REFERENCES `medivance`.`suppliers` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_finance_payroll_run`
+    FOREIGN KEY (`payroll_run_id`)
+    REFERENCES `medivance`.`payroll_runs` (`id`)
+    ON DELETE RESTRICT)
+ENGINE = InnoDB
+AUTO_INCREMENT = 31
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.hr_employees
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`hr_employees` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `employee_id` VARCHAR(20) NOT NULL,
+  `master_employee_id` INT NULL DEFAULT NULL,
+  `name` VARCHAR(200) NOT NULL,
+  `father_name` VARCHAR(200) NULL DEFAULT NULL,
+  `cnic` VARCHAR(20) NULL DEFAULT NULL,
+  `date_of_birth` DATE NULL DEFAULT NULL,
+  `gender` ENUM('Male', 'Female', 'Other') NULL DEFAULT NULL,
+  `email` VARCHAR(200) NULL DEFAULT NULL,
+  `mobile` VARCHAR(50) NOT NULL,
+  `alternate_mobile` VARCHAR(50) NULL DEFAULT NULL,
+  `address` TEXT NULL DEFAULT NULL,
+  `city_id` INT NULL DEFAULT NULL,
+  `date_of_joining` DATE NOT NULL,
+  `department_id` INT NOT NULL,
+  `designation_id` INT NOT NULL,
+  `status` ENUM('Active', 'Inactive') NOT NULL DEFAULT 'Active',
+  `reporting_manager_id` INT NULL DEFAULT NULL,
+  `date_of_leaving` DATE NULL DEFAULT NULL,
+  `reason_for_leaving` TEXT NULL DEFAULT NULL,
+  `is_field_employee` TINYINT(1) NOT NULL DEFAULT '0',
+  `bank_name` VARCHAR(200) NULL DEFAULT NULL,
+  `account_title` VARCHAR(200) NULL DEFAULT NULL,
+  `account_number` VARCHAR(100) NULL DEFAULT NULL,
+  `iban` VARCHAR(50) NULL DEFAULT NULL,
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_hr_employee_id` (`employee_id` ASC) VISIBLE,
+  INDEX `idx_hr_status` (`status` ASC) VISIBLE,
+  INDEX `fk_hr_master` (`master_employee_id` ASC) VISIBLE,
+  INDEX `fk_hr_city` (`city_id` ASC) VISIBLE,
+  INDEX `fk_hr_dept` (`department_id` ASC) VISIBLE,
+  INDEX `fk_hr_desig` (`designation_id` ASC) VISIBLE,
+  INDEX `fk_hr_manager` (`reporting_manager_id` ASC) VISIBLE,
+  CONSTRAINT `fk_hr_city`
+    FOREIGN KEY (`city_id`)
+    REFERENCES `medivance`.`cities` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_hr_dept`
+    FOREIGN KEY (`department_id`)
+    REFERENCES `medivance`.`departments` (`id`),
+  CONSTRAINT `fk_hr_desig`
+    FOREIGN KEY (`designation_id`)
+    REFERENCES `medivance`.`designations` (`id`),
+  CONSTRAINT `fk_hr_manager`
+    FOREIGN KEY (`reporting_manager_id`)
+    REFERENCES `medivance`.`hr_employees` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_hr_master`
+    FOREIGN KEY (`master_employee_id`)
+    REFERENCES `medivance`.`employees` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
-AUTO_INCREMENT = 11
+AUTO_INCREMENT = 12
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -255,7 +544,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`inventory` (
     REFERENCES `medivance`.`products` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 176
+AUTO_INCREMENT = 294
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -282,7 +571,52 @@ CREATE TABLE IF NOT EXISTS `medivance`.`inventory_movements` (
     REFERENCES `medivance`.`products` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 3614
+AUTO_INCREMENT = 6767
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.loan_repayments
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`loan_repayments` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `loan_id` INT NOT NULL,
+  `salary_slip_id` INT NOT NULL,
+  `amount` DECIMAL(12,2) NOT NULL,
+  PRIMARY KEY (`id`),
+  INDEX `fk_lr_loan` (`loan_id` ASC) VISIBLE,
+  INDEX `fk_lr_slip` (`salary_slip_id` ASC) VISIBLE,
+  CONSTRAINT `fk_lr_loan`
+    FOREIGN KEY (`loan_id`)
+    REFERENCES `medivance`.`loans` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_lr_slip`
+    FOREIGN KEY (`salary_slip_id`)
+    REFERENCES `medivance`.`salary_slips` (`id`)
+    ON DELETE CASCADE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 9
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.loans
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`loans` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `employee_id` INT NOT NULL,
+  `title` VARCHAR(200) NOT NULL,
+  `principal_amount` DECIMAL(12,2) NOT NULL,
+  `date_issued` DATE NOT NULL,
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  INDEX `fk_loan_employee` (`employee_id` ASC) VISIBLE,
+  CONSTRAINT `fk_loan_employee`
+    FOREIGN KEY (`employee_id`)
+    REFERENCES `medivance`.`hr_employees` (`id`)
+    ON DELETE CASCADE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 4
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -298,6 +632,34 @@ CREATE TABLE IF NOT EXISTS `medivance`.`log_rotation_policy` (
   `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`))
 ENGINE = InnoDB
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.mfg_batch_byproducts
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`mfg_batch_byproducts` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `batch_id` INT NOT NULL,
+  `product_id` INT NOT NULL,
+  `qty` INT NOT NULL,
+  `unit_cost` DECIMAL(12,4) NOT NULL DEFAULT '0.0000',
+  `total_cost` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `sale_rate` DECIMAL(12,2) NULL DEFAULT NULL,
+  `batch_no` VARCHAR(100) NOT NULL,
+  `exp_date` DATE NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_mbb_batch_product` (`batch_id` ASC, `product_id` ASC) VISIBLE,
+  INDEX `fk_mbb_product` (`product_id` ASC) VISIBLE,
+  CONSTRAINT `fk_mbb_batch`
+    FOREIGN KEY (`batch_id`)
+    REFERENCES `medivance`.`mfg_batches` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_mbb_product`
+    FOREIGN KEY (`product_id`)
+    REFERENCES `medivance`.`products` (`id`))
+ENGINE = InnoDB
+AUTO_INCREMENT = 5
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -328,6 +690,67 @@ CREATE TABLE IF NOT EXISTS `medivance`.`mfg_batch_materials` (
     REFERENCES `medivance`.`units_of_measurement` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
+AUTO_INCREMENT = 19
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.mfg_batch_pack_materials
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`mfg_batch_pack_materials` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `pack_id` INT NOT NULL,
+  `raw_material_id` INT NOT NULL,
+  `qty` DECIMAL(14,4) NOT NULL,
+  `unit_cost` DECIMAL(12,4) NOT NULL DEFAULT '0.0000',
+  `total_cost` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_mbpm_pack_material` (`pack_id` ASC, `raw_material_id` ASC) VISIBLE,
+  INDEX `fk_mbpm_rm` (`raw_material_id` ASC) VISIBLE,
+  CONSTRAINT `fk_mbpm_pack`
+    FOREIGN KEY (`pack_id`)
+    REFERENCES `medivance`.`mfg_batch_packs` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_mbpm_rm`
+    FOREIGN KEY (`raw_material_id`)
+    REFERENCES `medivance`.`raw_materials` (`id`))
+ENGINE = InnoDB
+AUTO_INCREMENT = 54
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.mfg_batch_packs
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`mfg_batch_packs` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `batch_id` INT NOT NULL,
+  `product_id` INT NOT NULL,
+  `units` INT NOT NULL,
+  `pack_volume` DECIMAL(12,4) NOT NULL,
+  `pack_volume_uom_id` INT NULL DEFAULT NULL,
+  `packed_volume_base` DECIMAL(18,4) NOT NULL,
+  `shared_cost` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `packaging_cost` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `total_cost` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `cost_per_unit` DECIMAL(12,4) NOT NULL DEFAULT '0.0000',
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_mbp_batch_product` (`batch_id` ASC, `product_id` ASC) VISIBLE,
+  INDEX `fk_mbp_product` (`product_id` ASC) VISIBLE,
+  INDEX `fk_mbp_uom` (`pack_volume_uom_id` ASC) VISIBLE,
+  CONSTRAINT `fk_mbp_batch`
+    FOREIGN KEY (`batch_id`)
+    REFERENCES `medivance`.`mfg_batches` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_mbp_product`
+    FOREIGN KEY (`product_id`)
+    REFERENCES `medivance`.`products` (`id`),
+  CONSTRAINT `fk_mbp_uom`
+    FOREIGN KEY (`pack_volume_uom_id`)
+    REFERENCES `medivance`.`units_of_measurement` (`id`)
+    ON DELETE SET NULL)
+ENGINE = InnoDB
+AUTO_INCREMENT = 23
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -336,32 +759,166 @@ COLLATE = utf8mb4_0900_ai_ci;
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `medivance`.`mfg_batches` (
   `id` INT NOT NULL AUTO_INCREMENT,
-  `batch_code` VARCHAR(50) NOT NULL,
+  `batch_code` VARCHAR(50) NULL DEFAULT NULL,
+  `product_name` VARCHAR(200) NOT NULL DEFAULT '',
   `category_id` INT NULL DEFAULT NULL,
-  `batch_date` DATE NOT NULL,
-  `expiry_date` DATE NOT NULL,
-  `total_volume` DECIMAL(14,4) NOT NULL,
+  `batch_date` DATE NULL DEFAULT NULL,
+  `expiry_date` DATE NULL DEFAULT NULL,
+  `total_volume` DECIMAL(14,4) NULL DEFAULT NULL,
   `volume_uom_id` INT NULL DEFAULT NULL,
+  `packed_volume` DECIMAL(14,4) NOT NULL DEFAULT '0.0000',
+  `loss_volume` DECIMAL(14,4) NOT NULL DEFAULT '0.0000',
   `misc_expense` DECIMAL(12,2) NULL DEFAULT '0.00',
+  `misc_note` VARCHAR(200) NULL DEFAULT NULL,
   `raw_material_cost` DECIMAL(12,2) NULL DEFAULT '0.00',
+  `packaging_cost` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `byproduct_value` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `shared_cost` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
   `total_cost` DECIMAL(12,2) NULL DEFAULT '0.00',
   `cost_per_base_unit` DECIMAL(14,8) NULL DEFAULT '0.00000000',
-  `status` ENUM('open', 'yielded') NULL DEFAULT 'open',
+  `status` ENUM('draft', 'ready', 'in_inventory') NOT NULL DEFAULT 'ready',
   `notes` TEXT NULL DEFAULT NULL,
   `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  `created_by` INT NULL DEFAULT NULL,
+  `sent_at` DATETIME NULL DEFAULT NULL,
+  `sent_by` INT NULL DEFAULT NULL,
+  `draft_json` JSON NULL DEFAULT NULL,
+  `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE INDEX `uq_batch_code` (`batch_code` ASC) VISIBLE,
   INDEX `fk_mb_category` (`category_id` ASC) VISIBLE,
   INDEX `fk_mb_vol_uom` (`volume_uom_id` ASC) VISIBLE,
+  INDEX `idx_mb_status` (`status` ASC) VISIBLE,
+  INDEX `fk_mb_created_by` (`created_by` ASC) VISIBLE,
+  INDEX `fk_mb_sent_by` (`sent_by` ASC) VISIBLE,
   CONSTRAINT `fk_mb_category`
     FOREIGN KEY (`category_id`)
     REFERENCES `medivance`.`product_categories` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_mb_created_by`
+    FOREIGN KEY (`created_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_mb_sent_by`
+    FOREIGN KEY (`sent_by`)
+    REFERENCES `medivance`.`users` (`id`)
     ON DELETE SET NULL,
   CONSTRAINT `fk_mb_vol_uom`
     FOREIGN KEY (`volume_uom_id`)
     REFERENCES `medivance`.`units_of_measurement` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
+AUTO_INCREMENT = 19
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.mfg_formula_materials
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`mfg_formula_materials` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `formula_id` INT NOT NULL,
+  `raw_material_id` INT NOT NULL,
+  `qty` DECIMAL(14,4) NOT NULL,
+  `sort_order` INT NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_mfm_formula_material` (`formula_id` ASC, `raw_material_id` ASC) VISIBLE,
+  INDEX `fk_mfm_rm` (`raw_material_id` ASC) VISIBLE,
+  CONSTRAINT `fk_mfm_formula`
+    FOREIGN KEY (`formula_id`)
+    REFERENCES `medivance`.`mfg_formulas` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_mfm_rm`
+    FOREIGN KEY (`raw_material_id`)
+    REFERENCES `medivance`.`raw_materials` (`id`))
+ENGINE = InnoDB
+AUTO_INCREMENT = 17
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.mfg_formulas
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`mfg_formulas` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `product_name` VARCHAR(200) NOT NULL,
+  `product_key` VARCHAR(200) NOT NULL,
+  `category_id` INT NULL DEFAULT NULL,
+  `category_key` INT GENERATED ALWAYS AS (coalesce(`category_id`,0)) STORED,
+  `ref_qty` DECIMAL(14,4) NOT NULL,
+  `ref_uom_id` INT NOT NULL,
+  `created_by` INT NULL DEFAULT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_by` INT NULL DEFAULT NULL,
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_mfg_formulas_group` (`product_key` ASC, `category_key` ASC) VISIBLE,
+  INDEX `fk_mfg_formulas_category` (`category_id` ASC) VISIBLE,
+  INDEX `fk_mfg_formulas_uom` (`ref_uom_id` ASC) VISIBLE,
+  INDEX `fk_mfg_formulas_created_by` (`created_by` ASC) VISIBLE,
+  INDEX `fk_mfg_formulas_updated_by` (`updated_by` ASC) VISIBLE,
+  CONSTRAINT `fk_mfg_formulas_category`
+    FOREIGN KEY (`category_id`)
+    REFERENCES `medivance`.`product_categories` (`id`),
+  CONSTRAINT `fk_mfg_formulas_created_by`
+    FOREIGN KEY (`created_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_mfg_formulas_uom`
+    FOREIGN KEY (`ref_uom_id`)
+    REFERENCES `medivance`.`units_of_measurement` (`id`),
+  CONSTRAINT `fk_mfg_formulas_updated_by`
+    FOREIGN KEY (`updated_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL)
+ENGINE = InnoDB
+AUTO_INCREMENT = 10
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.mfg_pack_packaging
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`mfg_pack_packaging` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `product_id` INT NOT NULL,
+  `raw_material_id` INT NOT NULL,
+  `qty` INT NOT NULL,
+  `per_units` INT NOT NULL DEFAULT '1',
+  `sort_order` INT NOT NULL DEFAULT '0',
+  `updated_by` INT NULL DEFAULT NULL,
+  `updated_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_mpp_product_material` (`product_id` ASC, `raw_material_id` ASC) VISIBLE,
+  INDEX `fk_mpp_rm` (`raw_material_id` ASC) VISIBLE,
+  INDEX `fk_mpp_updated_by` (`updated_by` ASC) VISIBLE,
+  CONSTRAINT `fk_mpp_product`
+    FOREIGN KEY (`product_id`)
+    REFERENCES `medivance`.`products` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_mpp_rm`
+    FOREIGN KEY (`raw_material_id`)
+    REFERENCES `medivance`.`raw_materials` (`id`),
+  CONSTRAINT `fk_mpp_updated_by`
+    FOREIGN KEY (`updated_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL)
+ENGINE = InnoDB
+AUTO_INCREMENT = 47
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.mfg_pack_types
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`mfg_pack_types` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `name` VARCHAR(40) NOT NULL,
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_mfg_pack_types_name` (`name` ASC) VISIBLE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 2
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -406,6 +963,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`mfg_yield_items` (
     REFERENCES `medivance`.`mfg_yields` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
+AUTO_INCREMENT = 27
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -424,6 +982,36 @@ CREATE TABLE IF NOT EXISTS `medivance`.`mfg_yields` (
     FOREIGN KEY (`batch_id`)
     REFERENCES `medivance`.`mfg_batches` (`id`))
 ENGINE = InnoDB
+AUTO_INCREMENT = 16
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.payroll_runs
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`payroll_runs` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `month` VARCHAR(7) NOT NULL,
+  `status` ENUM('Open', 'Completed') NOT NULL DEFAULT 'Open',
+  `opened_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  `opened_by` INT NULL DEFAULT NULL,
+  `completed_at` DATETIME NULL DEFAULT NULL,
+  `completed_by` INT NULL DEFAULT NULL,
+  `cost_to_company` DECIMAL(14,2) NULL DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_payroll_month` (`month` ASC) VISIBLE,
+  INDEX `fk_run_opened_by` (`opened_by` ASC) VISIBLE,
+  INDEX `fk_run_completed_by` (`completed_by` ASC) VISIBLE,
+  CONSTRAINT `fk_run_completed_by`
+    FOREIGN KEY (`completed_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_run_opened_by`
+    FOREIGN KEY (`opened_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL)
+ENGINE = InnoDB
+AUTO_INCREMENT = 4
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -448,6 +1036,8 @@ CREATE TABLE IF NOT EXISTS `medivance`.`products` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(200) NOT NULL,
   `pack_size` VARCHAR(100) NOT NULL DEFAULT '',
+  `pack_type` VARCHAR(40) NULL DEFAULT NULL,
+  `pack_type_id` INT NULL DEFAULT NULL,
   `volume` DECIMAL(12,4) NULL DEFAULT NULL,
   `volume_uom_id` INT NULL DEFAULT NULL,
   `purchase_rate` DECIMAL(12,4) NULL DEFAULT '0.0000',
@@ -457,6 +1047,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`products` (
   `company_id` VARCHAR(20) NULL DEFAULT NULL,
   `category_id` INT NULL DEFAULT NULL,
   `is_manufactured` TINYINT(1) NULL DEFAULT '0',
+  `is_by_product` TINYINT(1) NOT NULL DEFAULT '0',
   `tax_applicable` TINYINT(1) NULL DEFAULT '0',
   `sale_tax_pct` DECIMAL(5,2) NULL DEFAULT '0.00',
   `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
@@ -466,6 +1057,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`products` (
   INDEX `fk_prod_company` (`company_id` ASC) VISIBLE,
   INDEX `fk_prod_category` (`category_id` ASC) VISIBLE,
   INDEX `fk_prod_vol_uom` (`volume_uom_id` ASC) VISIBLE,
+  INDEX `idx_products_pack_type` (`pack_type_id` ASC) VISIBLE,
   CONSTRAINT `fk_prod_category`
     FOREIGN KEY (`category_id`)
     REFERENCES `medivance`.`product_categories` (`id`)
@@ -477,9 +1069,12 @@ CREATE TABLE IF NOT EXISTS `medivance`.`products` (
   CONSTRAINT `fk_prod_vol_uom`
     FOREIGN KEY (`volume_uom_id`)
     REFERENCES `medivance`.`units_of_measurement` (`id`)
-    ON DELETE SET NULL)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_products_pack_type`
+    FOREIGN KEY (`pack_type_id`)
+    REFERENCES `medivance`.`mfg_pack_types` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 114
+AUTO_INCREMENT = 141
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -512,7 +1107,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`purchase_items` (
     REFERENCES `medivance`.`purchases` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 142
+AUTO_INCREMENT = 306
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -534,7 +1129,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`purchases` (
     FOREIGN KEY (`supplier_id`)
     REFERENCES `medivance`.`suppliers` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 13
+AUTO_INCREMENT = 30
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -565,6 +1160,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`raw_materials` (
     REFERENCES `medivance`.`units_of_measurement` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
+AUTO_INCREMENT = 61
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -594,7 +1190,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`recoveries` (
     REFERENCES `medivance`.`employees` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
-AUTO_INCREMENT = 1046
+AUTO_INCREMENT = 2136
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -625,7 +1221,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`recovery_items` (
     FOREIGN KEY (`sale_item_id`)
     REFERENCES `medivance`.`sale_items` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 76
+AUTO_INCREMENT = 170
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -661,7 +1257,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`return_items` (
     FOREIGN KEY (`sale_item_id`)
     REFERENCES `medivance`.`sale_items` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 311
+AUTO_INCREMENT = 504
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -672,7 +1268,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`rm_ledger` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `raw_material_id` INT NOT NULL,
   `date` DATE NOT NULL,
-  `reference_type` ENUM('purchase', 'batch_usage', 'adjustment') NOT NULL,
+  `reference_type` ENUM('purchase', 'batch_usage', 'adjustment', 'rm_purchase', 'mfg_batch') NOT NULL,
   `reference_id` INT NULL DEFAULT NULL,
   `description` VARCHAR(300) NULL DEFAULT NULL,
   `qty_in` DECIMAL(14,4) NULL DEFAULT '0.0000',
@@ -686,6 +1282,64 @@ CREATE TABLE IF NOT EXISTS `medivance`.`rm_ledger` (
     FOREIGN KEY (`raw_material_id`)
     REFERENCES `medivance`.`raw_materials` (`id`))
 ENGINE = InnoDB
+AUTO_INCREMENT = 132
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.rm_purchase_headers
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`rm_purchase_headers` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `purchase_no` VARCHAR(20) NOT NULL,
+  `supplier_id` INT NOT NULL,
+  `date` DATE NOT NULL,
+  `invoice_no` VARCHAR(100) NULL DEFAULT NULL,
+  `items_total` DECIMAL(14,2) NOT NULL DEFAULT '0.00',
+  `other_charges` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `charges_note` VARCHAR(150) NULL DEFAULT NULL,
+  `created_by` INT NULL DEFAULT NULL,
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_rmph_purchase_no` (`purchase_no` ASC) VISIBLE,
+  INDEX `fk_rmph_supplier` (`supplier_id` ASC) VISIBLE,
+  INDEX `fk_rmph_created_by` (`created_by` ASC) VISIBLE,
+  CONSTRAINT `fk_rmph_created_by`
+    FOREIGN KEY (`created_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_rmph_supplier`
+    FOREIGN KEY (`supplier_id`)
+    REFERENCES `medivance`.`suppliers` (`id`))
+ENGINE = InnoDB
+AUTO_INCREMENT = 25
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.rm_purchase_lines
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`rm_purchase_lines` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `header_id` INT NOT NULL,
+  `raw_material_id` INT NOT NULL,
+  `qty` DECIMAL(14,4) NOT NULL,
+  `rate` DECIMAL(12,4) NOT NULL,
+  `line_total` DECIMAL(14,2) NOT NULL,
+  `charges_share` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `landed_rate` DECIMAL(12,4) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_rmpl_header_material` (`header_id` ASC, `raw_material_id` ASC) VISIBLE,
+  INDEX `fk_rmpl_rm` (`raw_material_id` ASC) VISIBLE,
+  CONSTRAINT `fk_rmpl_header`
+    FOREIGN KEY (`header_id`)
+    REFERENCES `medivance`.`rm_purchase_headers` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_rmpl_rm`
+    FOREIGN KEY (`raw_material_id`)
+    REFERENCES `medivance`.`raw_materials` (`id`))
+ENGINE = InnoDB
+AUTO_INCREMENT = 73
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -713,6 +1367,86 @@ CREATE TABLE IF NOT EXISTS `medivance`.`rm_purchases` (
     REFERENCES `medivance`.`suppliers` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
+AUTO_INCREMENT = 3
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.salary_advances
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`salary_advances` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `employee_id` INT NOT NULL,
+  `month` VARCHAR(7) NOT NULL,
+  `amount` DECIMAL(12,2) NOT NULL,
+  `date_given` DATE NOT NULL,
+  `note` VARCHAR(200) NULL DEFAULT NULL,
+  `created_by` INT NULL DEFAULT NULL,
+  `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  INDEX `idx_advance_employee_month` (`employee_id` ASC, `month` ASC) VISIBLE,
+  INDEX `fk_advance_created_by` (`created_by` ASC) VISIBLE,
+  CONSTRAINT `fk_advance_created_by`
+    FOREIGN KEY (`created_by`)
+    REFERENCES `medivance`.`users` (`id`)
+    ON DELETE SET NULL,
+  CONSTRAINT `fk_advance_employee`
+    FOREIGN KEY (`employee_id`)
+    REFERENCES `medivance`.`hr_employees` (`id`)
+    ON DELETE CASCADE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 5
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.salary_components
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`salary_components` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `employee_id` INT NOT NULL,
+  `type` ENUM('Earning', 'Deduction') NOT NULL,
+  `title` VARCHAR(200) NOT NULL,
+  `amount` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  PRIMARY KEY (`id`),
+  INDEX `fk_sc_employee` (`employee_id` ASC) VISIBLE,
+  CONSTRAINT `fk_sc_employee`
+    FOREIGN KEY (`employee_id`)
+    REFERENCES `medivance`.`hr_employees` (`id`)
+    ON DELETE CASCADE)
+ENGINE = InnoDB
+AUTO_INCREMENT = 59
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.salary_slips
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`salary_slips` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `employee_id` INT NOT NULL,
+  `month` VARCHAR(7) NOT NULL,
+  `earnings_json` JSON NOT NULL,
+  `deductions_json` JSON NOT NULL,
+  `target_amount` DECIMAL(12,2) NULL DEFAULT NULL,
+  `target_achieved` DECIMAL(12,2) NULL DEFAULT NULL,
+  `advance_amount` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `loan_balance` DECIMAL(12,2) NULL DEFAULT NULL,
+  `net_pay` DECIMAL(12,2) NOT NULL,
+  `generated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `uq_employee_month` (`employee_id` ASC, `month` ASC) VISIBLE,
+  INDEX `idx_slip_month` (`month` ASC) VISIBLE,
+  CONSTRAINT `fk_slip_employee`
+    FOREIGN KEY (`employee_id`)
+    REFERENCES `medivance`.`hr_employees` (`id`)
+    ON DELETE CASCADE,
+  CONSTRAINT `fk_slip_run`
+    FOREIGN KEY (`month`)
+    REFERENCES `medivance`.`payroll_runs` (`month`))
+ENGINE = InnoDB
+AUTO_INCREMENT = 24
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -746,7 +1480,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`sale_items` (
     REFERENCES `medivance`.`sales` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 2512
+AUTO_INCREMENT = 5093
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -778,6 +1512,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`sales` (
   INDEX `fk_sale_salesman` (`salesman_id` ASC) VISIBLE,
   INDEX `fk_sale_delivery` (`delivery_by` ASC) VISIBLE,
   INDEX `idx_sales_printed_at` (`printed_at` ASC) VISIBLE,
+  INDEX `idx_sales_date` (`date` ASC) VISIBLE,
   CONSTRAINT `fk_sale_customer`
     FOREIGN KEY (`customer_id`)
     REFERENCES `medivance`.`customers` (`id`),
@@ -790,7 +1525,23 @@ CREATE TABLE IF NOT EXISTS `medivance`.`sales` (
     REFERENCES `medivance`.`employees` (`id`)
     ON DELETE SET NULL)
 ENGINE = InnoDB
-AUTO_INCREMENT = 1148
+AUTO_INCREMENT = 2199
+DEFAULT CHARACTER SET = utf8mb4
+COLLATE = utf8mb4_0900_ai_ci;
+
+-- ----------------------------------------------------------------------------
+-- Table medivance.sales_targets
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS `medivance`.`sales_targets` (
+  `employee_id` INT NOT NULL,
+  `target_amount` DECIMAL(12,2) NOT NULL DEFAULT '0.00',
+  `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`employee_id`),
+  CONSTRAINT `fk_st_employee`
+    FOREIGN KEY (`employee_id`)
+    REFERENCES `medivance`.`hr_employees` (`id`)
+    ON DELETE CASCADE)
+ENGINE = InnoDB
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -828,7 +1579,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`supplier_ledger` (
   `dr` DECIMAL(12,2) NULL DEFAULT '0.00',
   `cr` DECIMAL(12,2) NULL DEFAULT '0.00',
   `balance` DECIMAL(12,2) NULL DEFAULT '0.00',
-  `reference_type` ENUM('purchase', 'payment', 'adjustment') NULL DEFAULT 'purchase',
+  `reference_type` ENUM('purchase', 'payment', 'adjustment', 'rm_purchase') NULL DEFAULT 'purchase',
   `reference_id` INT NULL DEFAULT NULL,
   `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -837,7 +1588,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`supplier_ledger` (
     FOREIGN KEY (`supplier_id`)
     REFERENCES `medivance`.`suppliers` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 29
+AUTO_INCREMENT = 92
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -877,7 +1628,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`suppliers` (
   `updated_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 6
+AUTO_INCREMENT = 18
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -927,7 +1678,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`territories` (
     REFERENCES `medivance`.`areas` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 124
+AUTO_INCREMENT = 133
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -942,9 +1693,10 @@ CREATE TABLE IF NOT EXISTS `medivance`.`units_of_measurement` (
   `to_base_factor` DECIMAL(18,8) NOT NULL DEFAULT '1.00000000',
   `created_at` TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `uq_uom_name` (`name` ASC) VISIBLE)
+  UNIQUE INDEX `uq_uom_name` (`name` ASC) VISIBLE,
+  UNIQUE INDEX `uq_uom_symbol` (`symbol` ASC) VISIBLE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 4
+AUTO_INCREMENT = 9
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -970,8 +1722,12 @@ CREATE TABLE IF NOT EXISTS `medivance`.`user_permissions` (
   `perm_mfg_batches` TINYINT(1) NOT NULL DEFAULT '0',
   `perm_mfg_yields` TINYINT(1) NOT NULL DEFAULT '0',
   `perm_finance` TINYINT(1) NOT NULL DEFAULT '0',
+  `perm_assets` TINYINT(1) NOT NULL DEFAULT '0',
   `perm_reports` TINYINT(1) NOT NULL DEFAULT '0',
   `perm_tax_ledger` TINYINT(1) NOT NULL DEFAULT '0',
+  `perm_hr_employees` TINYINT(1) NOT NULL DEFAULT '0',
+  `perm_hr_attendance` TINYINT(1) NOT NULL DEFAULT '0',
+  `perm_hr_payroll` TINYINT(1) NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE INDEX `uq_user_permissions` (`user_id` ASC) VISIBLE,
   CONSTRAINT `fk_up_user`
@@ -979,7 +1735,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`user_permissions` (
     REFERENCES `medivance`.`users` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 4
+AUTO_INCREMENT = 8
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
