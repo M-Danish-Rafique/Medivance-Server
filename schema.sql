@@ -1728,6 +1728,7 @@ CREATE TABLE IF NOT EXISTS `medivance`.`user_permissions` (
   `perm_hr_employees` TINYINT(1) NOT NULL DEFAULT '0',
   `perm_hr_attendance` TINYINT(1) NOT NULL DEFAULT '0',
   `perm_hr_payroll` TINYINT(1) NOT NULL DEFAULT '0',
+  `perm_hr_advances` TINYINT(1) NOT NULL DEFAULT '0',
   PRIMARY KEY (`id`),
   UNIQUE INDEX `uq_user_permissions` (`user_id` ASC) VISIBLE,
   CONSTRAINT `fk_up_user`
