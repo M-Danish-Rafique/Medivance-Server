@@ -6,7 +6,7 @@ const { logAudit } = require('../middleware/auditLog');
 const requirePermission = require('../middleware/requirePermission');
 const { todayPKT, addMonthsPKT } = require('../utils/dateUtils');
 const {
-  PAISA, fmtPKR, monthLabel, loadAdvanceContext, syncSlipAdvance,
+  loadAdvanceContext, recordAdvance, findAdvance, removeAdvance,
 } = require('../utils/salaryAdvances');
 const { makeEmployeeCode, setEmployeeStatus } = require('../utils/masterEmployees');
 
@@ -798,99 +798,26 @@ router.get('/:id/advances/context', auth, perm, async (req, res) => {
 //   (earnings - deductions); blocks when they exceed its gross, because no
 //   payslip could then recover them; with a payslip already processed in an
 //   open run, updates that payslip and blocks if its net payable would go
-//   negative.
+//   negative. The rules are shared with the Advance Salary screen
+//   (routes/advanceSalary.js) through utils/salaryAdvances.js.
 router.post('/:id/advances', auth, perm, async (req, res) => {
   const conn = await db.getConnection();
   try {
     await conn.beginTransaction();
 
-    const context = await loadAdvanceContext(conn, req.params.id, { lock: true });
-    if (context.error) {
+    const recorded = await recordAdvance(conn, req.params.id, req.body, {
+      userId: req.user.id,
+      revealSalary: true,
+    });
+    if (recorded.error) {
       await conn.rollback();
-      return res.status(context.error.status).json(context.error.body);
-    }
-    const { employee, month } = context;
-    if (context.blocked) {
-      await conn.rollback();
-      return res.status(400).json({ field: 'amount', message: context.blocked });
-    }
-
-    const amount = money(req.body.amount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      await conn.rollback();
-      return res.status(400).json({ field: 'amount', message: 'Enter an amount greater than zero.' });
-    }
-    if (amount > 9999999999.99) {
-      await conn.rollback();
-      return res.status(400).json({ field: 'amount', message: 'The amount is too large.' });
-    }
-
-    const dateGiven = nullableDate(req.body.date_given) || todayPKT();
-    if (!isValidDateString(dateGiven)) {
-      await conn.rollback();
-      return res.status(400).json({ field: 'date_given', message: 'Enter a valid date.' });
-    }
-    if (dateGiven > todayPKT()) {
-      await conn.rollback();
-      return res.status(400).json({ field: 'date_given', message: 'The date cannot be in the future.' });
-    }
-
-    const note = nullableText(req.body.note);
-    if (note && note.length > 200) {
-      await conn.rollback();
-      return res.status(400).json({ field: 'note', message: 'The note must be 200 characters or fewer.' });
-    }
-
-    const monthTotal = money(context.month_total + amount);
-
-    // Without a payslip yet, the live structure is the only yardstick. Above
-    // its gross the advance could never be taken from one payslip, and the
-    // month's Pay Run could then never close. (With a payslip, the stricter
-    // net-payable check in syncSlipAdvance applies instead.)
-    if (!context.slip) {
-      if (context.structure.gross <= 0) {
-        await conn.rollback();
-        return res.status(400).json({
-          field: 'amount',
-          message: `${employee.name} has no salary structure. Set up their earnings under Compensation before recording advance salary.`,
-        });
-      }
-      if (monthTotal - context.structure.gross > PAISA) {
-        await conn.rollback();
-        return res.status(400).json({
-          field: 'amount',
-          message: `Total advances for ${monthLabel(month)} would be ${fmtPKR(monthTotal)}, which exceeds the gross monthly salary of ${fmtPKR(context.structure.gross)}. Reduce the amount or record the balance as a loan.`,
-        });
-      }
-    }
-
-    const [result] = await conn.query(
-      'INSERT INTO salary_advances (employee_id, month, amount, date_given, note, created_by) VALUES (?,?,?,?,?,?)',
-      [employee.id, month, amount, dateGiven, note, req.user.id]
-    );
-
-    const sync = await syncSlipAdvance(conn, employee.id, month);
-    if (sync.error) {
-      await conn.rollback();
-      return res.status(sync.error.status).json(sync.error.body);
+      return res.status(recorded.error.status).json(recorded.error.body);
     }
 
     await conn.commit();
-    await logAudit(req, 'CREATE', 'hr/employees', employee.id,
-      `Advance of ${amount} for ${monthLabel(month)} recorded for ${employee.employee_id} (${employee.name})`
-      + (sync.slip ? ` — payslip net payable ${sync.slip.before.net_pay} -> ${sync.slip.after.net_pay}` : ''));
+    await logAudit(req, 'CREATE', 'hr/employees', recorded.employee.id, recorded.audit);
 
-    res.status(201).json({
-      id: result.insertId,
-      month,
-      amount,
-      date_given: dateGiven,
-      note,
-      month_total: monthTotal,
-      // Informational only — the save went through.
-      exceeds_net_salary: !context.slip && monthTotal - context.structure.net > PAISA,
-      slip_updated: sync.slip,
-    });
+    res.status(201).json(recorded.response);
   } catch (err) {
     await conn.rollback();
     res.status(500).json({ message: err.message });
@@ -906,55 +833,24 @@ router.post('/:id/advances', auth, perm, async (req, res) => {
 router.delete('/:id/advances/:advanceId', auth, perm, async (req, res) => {
   const conn = await db.getConnection();
   try {
-    // Read before the transaction starts, so no plain read fixes its snapshot
-    // ahead of the lock waits (utils/salaryAdvances.js). The row is not
-    // locked here — locking it ahead of the employee row would invert the
-    // lock order — so the DELETE below re-checks it still exists.
-    const [[advance]] = await conn.query(
-      'SELECT id, employee_id, month, amount FROM salary_advances WHERE id = ? AND employee_id = ?',
-      [req.params.advanceId, req.params.id]
-    );
+    // Read before the transaction starts (see findAdvance).
+    const advance = await findAdvance(conn, req.params.advanceId, req.params.id);
     if (!advance) {
       return res.status(404).json({ message: 'This advance salary record was not found.' });
     }
 
     await conn.beginTransaction();
 
-    const [[run]] = await conn.query(
-      'SELECT status FROM payroll_runs WHERE month = ? LOCK IN SHARE MODE',
-      [advance.month]
-    );
-    if (run && run.status === 'Completed') {
+    const removed = await removeAdvance(conn, advance);
+    if (removed.error) {
       await conn.rollback();
-      return res.status(409).json({
-        code: 'PAYROLL_RUN_COMPLETED',
-        message: `The ${monthLabel(advance.month)} Pay Run is closed. This advance salary is part of a final payslip and cannot be removed.`,
-      });
-    }
-
-    const [[employee]] = await conn.query(
-      'SELECT id, employee_id, name FROM hr_employees WHERE id = ? FOR UPDATE',
-      [advance.employee_id]
-    );
-
-    const [deleted] = await conn.query('DELETE FROM salary_advances WHERE id = ?', [advance.id]);
-    if (deleted.affectedRows === 0) {
-      await conn.rollback();
-      return res.status(404).json({ message: 'This advance salary has already been removed.' });
-    }
-
-    const sync = await syncSlipAdvance(conn, advance.employee_id, advance.month);
-    if (sync.error) {
-      await conn.rollback();
-      return res.status(sync.error.status).json(sync.error.body);
+      return res.status(removed.error.status).json(removed.error.body);
     }
 
     await conn.commit();
-    await logAudit(req, 'DELETE', 'hr/employees', advance.employee_id,
-      `Removed advance of ${money(advance.amount)} for ${monthLabel(advance.month)} from ${employee.employee_id} (${employee.name})`
-      + (sync.slip ? ` — payslip net payable ${sync.slip.before.net_pay} -> ${sync.slip.after.net_pay}` : ''));
+    await logAudit(req, 'DELETE', 'hr/employees', advance.employee_id, removed.audit);
 
-    res.json({ message: 'Advance salary removed.', month: advance.month, slip_updated: sync.slip });
+    res.json({ message: 'Advance salary removed.', month: advance.month, slip_updated: removed.slip });
   } catch (err) {
     await conn.rollback();
     res.status(500).json({ message: err.message });

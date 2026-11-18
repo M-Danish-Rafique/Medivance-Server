@@ -54,6 +54,7 @@ app.use('/api/hr/employees', require('./routes/hrEmployees'));
 app.use('/api/hr/attendance', require('./routes/attendance'));
 app.use('/api/hr/payroll-runs', require('./routes/payrollRuns'));
 app.use('/api/hr/salary-slips', require('./routes/salarySlips'));
+app.use('/api/hr/advances', require('./routes/advanceSalary'));
 app.use('/api/admin', require('./routes/admin'));
 
 app.get('/api/dashboard', require('./middleware/auth'), async (req, res) => {
