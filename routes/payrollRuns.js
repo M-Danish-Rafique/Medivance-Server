@@ -5,7 +5,7 @@ const auth    = require('../middleware/auth');
 const { logAudit } = require('../middleware/auditLog');
 const requirePermission = require('../middleware/requirePermission');
 const { nowPKT } = require('../utils/dateUtils');
-const { loadPendingEmployees, countEligibleEmployees } = require('../utils/payrollRun');
+const { loadPendingEmployees, countEligibleEmployees, monthBounds } = require('../utils/payrollRun');
 const { fmtPKR, monthLabel } = require('../utils/salaryAdvances');
 
 // ─── Payroll runs (monthly payroll sessions) ────────────────────────────────
@@ -33,7 +33,11 @@ const { fmtPKR, monthLabel } = require('../utils/salaryAdvances');
 //
 // Closing also posts that figure to Finance as ONE Salary Expense row, in the
 // same transaction (migration add_finance_payroll_link.sql): if the insert
-// fails the run stays Open. finance.payroll_run_id is UNIQUE, so a run can
+// fails the run stays Open. The row is dated the LAST DAY OF THE PAY MONTH,
+// not the day the run is closed (product decision 2026-11-24): an October run
+// is usually closed in the first days of November, and its expense belongs
+// to October in Finance and the Profit & Loss report. When the run was closed
+// stays on the run itself (completed_at). finance.payroll_run_id is UNIQUE, so a run can
 // never post twice, and DELETE /finance/:id refuses the row. A cost to company
 // of 0 closes the run without a Finance row.
 //
@@ -243,12 +247,12 @@ router.put('/:id/complete', auth, perm, async (req, res) => {
       });
     }
 
-    // One instant for both the close stamp and the Salary Expense date, so a
-    // close at midnight cannot date the expense a day apart from the run. The
-    // expense is dated the PKT day the run is CLOSED, not its pay period: a
-    // September run closed on 5 October posts on 5 October.
+    // The close stamp is the PKT instant the run is closed. The Salary
+    // Expense is dated the last day of the run's pay month instead, so the
+    // cost lands in the month it was earned: a September run closed on
+    // 5 October posts on 30 September (see the header).
     const closedAt = nowPKT();
-    const closedOn = closedAt.slice(0, 10);
+    const expenseDate = monthBounds(run.month).last;
 
     await conn.query(
       'UPDATE payroll_runs SET status=?, completed_at=?, completed_by=?, cost_to_company=? WHERE id=?',
@@ -264,7 +268,7 @@ router.put('/:id/complete', auth, perm, async (req, res) => {
         const [fin] = await conn.query(
           `INSERT INTO finance (date, category, description, expense_type_id, amount, payroll_run_id)
            VALUES (?, 'Expense', ?, ?, ?, ?)`,
-          [closedOn, `Salary Expense — ${monthLabel(run.month)}`, expenseTypeId, costToCompany, run.id]
+          [expenseDate, `Salary Expense — ${monthLabel(run.month)}`, expenseTypeId, costToCompany, run.id]
         );
         financeId = fin.insertId;
       } catch (finErr) {
@@ -291,6 +295,7 @@ router.put('/:id/complete', auth, perm, async (req, res) => {
       cost_to_company: costToCompany,
       calculated_cost_to_company: calculatedCtc,
       finance_id: financeId,
+      finance_date: financeId ? expenseDate : null,
     });
   } catch (err) {
     await conn.rollback();
