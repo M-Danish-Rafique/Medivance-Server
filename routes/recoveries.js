@@ -405,7 +405,8 @@ async function validateReturnExpiries(conn, return_items, isAdmin) {
     );
     if (!invRows.length || !invRows[0].exp_date) continue;
 
-    const expiryStr = String(invRows[0].exp_date).slice(0, 10);
+    // mysql2 returns DATE columns as JS Date objects; String(Date) is "Wed Apr 29 2026 ..." not YYYY-MM-DD.
+    const expiryStr = todayPKT(invRows[0].exp_date);
     const threshold = addMonthsPKT(expiryStr, -5);
     if (todayPKT() <= threshold) continue;
 
