@@ -12,8 +12,8 @@ const { makeEmployeeCode, setEmployeeStatus } = require('../utils/masterEmployee
 
 // ─── HR employee profiles ──────────────────────────────────────────────────
 // Separate from Master Data `employees`, which stays exactly as-is: it is
-// referenced by sales.salesman_id, sales.delivery_by and
-// recoveries.salesman_id and its role ENUM drives Sale/Purchase attribution.
+// referenced by sales.salesman_id and sales.delivery_by, and its role ENUM
+// drives Sale/Purchase attribution.
 // An HR profile may *point at* a master row via master_employee_id (nullable,
 // ON DELETE SET NULL) — that link is what makes sales-target achievement
 // computable for field staff.

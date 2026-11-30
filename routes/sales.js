@@ -232,7 +232,10 @@ router.get('/:id', auth, async (req, res) => {
              d.name as delivery_by_name,
              e.status as salesman_status,
              d.status as delivery_by_status,
-             ci.name as city_name, a.name as area_name, t.name as territory_name
+             ci.name as city_name, a.name as area_name, t.name as territory_name,
+             -- Recovery entries on the invoice: once > 0 a set Delivery By is
+             -- fixed (POST /recoveries answers 409 DELIVERY_BY_LOCKED).
+             (SELECT COUNT(*) FROM recoveries r WHERE r.sale_id = s.id) AS recovery_count
       FROM sales s
       JOIN customers c ON s.customer_id=c.id
       LEFT JOIN employees e ON s.salesman_id=e.id

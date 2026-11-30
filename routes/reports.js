@@ -396,7 +396,28 @@ async function fetchSalesReportData({ from_date, to_date, salesman_id }) {
 
 // â”€â”€â”€ Recovery report data â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
+// Delivery By filter shared by both Recovery Report views: `delivery_ids`
+// (csv of employee ids), or the single `supplier_id` sent by clients deployed
+// before 2026-12. The person is always the INVOICE's Delivery By
+// (sales.delivery_by, the only place it is stored; owner decision 2026-12-01).
+function recoveryDeliveryIds(query) {
+  const ids = parseCsvIds(query.delivery_ids);
+  if (!ids.length && query.supplier_id) ids.push(...parseCsvIds(String(query.supplier_id)));
+  return ids.map(Number);
+}
+
+// "Sanwal", "Sanwal, Office", or "Ali, Office, Sanwal and 2 more" for the PDF
+// filter box (one line, so long lists are shortened).
+async function deliveryByLabel(ids) {
+  if (!ids.length) return 'All';
+  const [rows] = await db.query(
+    `SELECT name FROM employees WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY name ASC`, ids);
+  const names = rows.map(r => r.name).filter(Boolean);
+  if (!names.length) return 'Selected';
+  return names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+}
+
+async function fetchRecoveryReportData({ from_date, to_date, delivery_ids = [] }) {
   // One row per recovery entry (by recovery date). "Gross" is what the
   // invoice still owed just before this entry: its total less the discount,
   // returns and cash of every EARLIER recovery of the same invoice (date,
@@ -411,6 +432,8 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
       r.sale_id,
       c.name AS customer_name,
       s.invoice_no,
+      s.delivery_by,
+      d.name AS delivery_by_name,
       COALESCE(r.total_return_amount, 0) AS total_return_amount,
       COALESCE(r.total_discount, 0) AS total_discount,
       COALESCE(r.net_collected, 0) AS net_collected,
@@ -423,6 +446,7 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
     FROM recoveries r
     JOIN sales s ON r.sale_id = s.id
     JOIN customers c ON s.customer_id = c.id
+    LEFT JOIN employees d ON d.id = s.delivery_by
     WHERE 1=1
   `;
 
@@ -438,9 +462,9 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
     params.push(to_date);
   }
 
-  if (supplier_id) {
-    sql += ' AND s.delivery_by = ?';
-    params.push(supplier_id);
+  if (delivery_ids.length) {
+    sql += ` AND s.delivery_by IN (${delivery_ids.map(() => '?').join(',')})`;
+    params.push(...delivery_ids);
   }
 
   sql += ' ORDER BY r.date ASC, r.id ASC';
@@ -459,6 +483,8 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
       sale_id: String(r.sale_id || ''),
       invoice_no: r.invoice_no,
       customer_name: r.customer_name,
+      delivery_by: r.delivery_by ?? null,
+      delivery_by_name: r.delivery_by_name ?? null,
       gross_amount: gross,
       discount,
       return_amount: ret,
@@ -466,6 +492,79 @@ async function fetchRecoveryReportData({ from_date, to_date, supplier_id }) {
       net_pending: money2(gross - discount - ret - recov),
     };
   });
+}
+
+// --- Recovery Summary data (one row per Delivery By) -----------------------
+//
+// The Detailed view's entries, rolled up by the invoice's Delivery By. Every
+// entry of an invoice belongs to the same person, so per invoice:
+//   gross_sale  = what it owed before its FIRST entry in the period
+//                 (the invoice total if nothing was recorded on it earlier)
+//   balance_due = what it owed after its LAST entry in the period
+// and return / discount / recovered add up entry by entry. Each row then
+// reconciles exactly: net_sale = gross_sale - return_amount and
+// balance_due = net_sale - discount - recovered_amount, and the totals equal
+// the Detailed view's "Pending before" / "Still pending" for the same filters.
+// All sums are in paisa. Invoices without a Delivery By form one row with
+// delivery_by null ("Not assigned"), listed last; the rest by name.
+async function fetchRecoverySummaryData(params) {
+  const entries = await fetchRecoveryReportData(params);
+  const paisa = (v) => Math.round((parseFloat(v) || 0) * 100);
+  const groups = new Map();
+  for (const e of entries) {
+    const key = e.delivery_by === null ? 'none' : String(e.delivery_by);
+    let g = groups.get(key);
+    if (!g) {
+      g = { delivery_by: e.delivery_by, delivery_by_name: e.delivery_by_name,
+            invoices: new Map(), entries: 0, ret: 0, disc: 0, rec: 0 };
+      groups.set(key, g);
+    }
+    g.entries += 1;
+    g.ret += paisa(e.return_amount);
+    g.disc += paisa(e.discount);
+    g.rec += paisa(e.recovered_amount);
+    const inv = g.invoices.get(e.sale_id) || { first: paisa(e.gross_amount) };
+    inv.last = paisa(e.net_pending);
+    g.invoices.set(e.sale_id, inv);
+  }
+
+  const rupees = (p) => p / 100;
+  const totals = { invoices: 0, entries: 0, gross: 0, ret: 0, disc: 0, rec: 0, bal: 0 };
+  const rows = [...groups.values()].map(g => {
+    let gross = 0, bal = 0;
+    for (const inv of g.invoices.values()) { gross += inv.first; bal += inv.last; }
+    totals.invoices += g.invoices.size; totals.entries += g.entries;
+    totals.gross += gross; totals.ret += g.ret; totals.disc += g.disc; totals.rec += g.rec; totals.bal += bal;
+    return {
+      delivery_by: g.delivery_by,
+      delivery_by_name: g.delivery_by === null ? null : (g.delivery_by_name || `Employee #${g.delivery_by}`),
+      invoices: g.invoices.size,
+      entries: g.entries,
+      gross_sale: rupees(gross),
+      return_amount: rupees(g.ret),
+      net_sale: rupees(gross - g.ret),
+      discount: rupees(g.disc),
+      recovered_amount: rupees(g.rec),
+      balance_due: rupees(bal),
+    };
+  });
+  rows.sort((a, b) => {
+    if ((a.delivery_by === null) !== (b.delivery_by === null)) return a.delivery_by === null ? 1 : -1;
+    return String(a.delivery_by_name || '').localeCompare(String(b.delivery_by_name || ''));
+  });
+  return {
+    rows,
+    totals: {
+      invoices: totals.invoices,
+      entries: totals.entries,
+      gross_sale: rupees(totals.gross),
+      return_amount: rupees(totals.ret),
+      net_sale: rupees(totals.gross - totals.ret),
+      discount: rupees(totals.disc),
+      recovered_amount: rupees(totals.rec),
+      balance_due: rupees(totals.bal),
+    },
+  };
 }
 
 
@@ -482,13 +581,23 @@ router.get('/sales-report', auth, async (req, res) => {
 
 router.get('/recovery-report', auth, async (req, res) => {
   try {
-    const { from_date, to_date, supplier_id } = req.query;
+    const { from_date, to_date } = req.query;
     checkDateRange(req.query);
     const rows = await fetchRecoveryReportData({
-      from_date, to_date,
-      supplier_id: supplier_id || null,
+      from_date, to_date, delivery_ids: recoveryDeliveryIds(req.query),
     });
     res.json({ rows });
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
+});
+
+router.get('/recovery-report/summary', auth, async (req, res) => {
+  try {
+    const { from_date, to_date } = req.query;
+    checkDateRange(req.query);
+    const data = await fetchRecoverySummaryData({
+      from_date, to_date, delivery_ids: recoveryDeliveryIds(req.query),
+    });
+    res.json(data);
   } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
@@ -515,23 +624,31 @@ router.get('/sales-report/pdf', auth, async (req, res) => {
 
 router.get('/recovery-report/pdf', auth, async (req, res) => {
   try {
-    const { from_date, to_date, supplier_id } = req.query;
+    const { from_date, to_date } = req.query;
     checkDateRange(req.query);
-    const rows = await fetchRecoveryReportData({
-      from_date, to_date,
-      supplier_id: supplier_id || null,
-    });
+    const deliveryIds = recoveryDeliveryIds(req.query);
+    const rows = await fetchRecoveryReportData({ from_date, to_date, delivery_ids: deliveryIds });
     const [[company]] = await db.query('SELECT * FROM company_settings WHERE id=1');
-
-    let supplierLabel = 'All';
-    if (supplier_id) {
-      const [sup] = await db.query('SELECT name FROM employees WHERE id=?', [supplier_id]);
-      supplierLabel = sup[0]?.name || supplier_id;
-    }
+    const deliveryLabel = await deliveryByLabel(deliveryIds);
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="recovery-report.pdf"');
-    generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabel, company });
+    generateRecoveryReportPDF(res, { rows, from_date, to_date, deliveryLabel, company });
+  } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
+});
+
+router.get('/recovery-report/summary/pdf', auth, async (req, res) => {
+  try {
+    const { from_date, to_date } = req.query;
+    checkDateRange(req.query);
+    const deliveryIds = recoveryDeliveryIds(req.query);
+    const data = await fetchRecoverySummaryData({ from_date, to_date, delivery_ids: deliveryIds });
+    const [[company]] = await db.query('SELECT * FROM company_settings WHERE id=1');
+    const deliveryLabel = await deliveryByLabel(deliveryIds);
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="recovery-summary.pdf"');
+    generateRecoverySummaryPDF(res, { ...data, from_date, to_date, deliveryLabel, company });
   } catch (err) { res.status(err.status || 500).json({ message: err.message }); }
 });
 
@@ -651,7 +768,7 @@ function generateSalesReportPDF(res, { rows, from_date, to_date, salesmanLabel, 
 
 // â”€â”€â”€ generateRecoveryReportPDF â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabel, company }) {
+function generateRecoveryReportPDF(res, { rows, from_date, to_date, deliveryLabel, company }) {
   const doc = new PDFDocument({ margin: 40, size: 'A4', bufferPages: true });
   doc.pipe(res);
 
@@ -660,14 +777,14 @@ function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabe
   const footerOpts   = { left, right, contentWidth, companyName };
 
   let y = drawReportHeader(doc, {
-    company, title: 'RECOVERY REPORT', subtitle: 'Recovery & Return Summary', left, right, contentWidth,
+    company, title: 'RECOVERY REPORT', subtitle: 'Detailed — one line per recovery entry', left, right, contentWidth,
   });
 
   y = drawFilterBox(doc, {
     left, contentWidth, y,
     filters: [
       `Period: ${from_date ? formatDatePKT(from_date) : 'Beginning'}  to  ${to_date ? formatDatePKT(to_date) : 'Present'}`,
-      `Supplier: ${supplierLabel}`,
+      `Delivery By: ${deliveryLabel}`,
     ],
   });
 
@@ -767,6 +884,96 @@ function generateRecoveryReportPDF(res, { rows, from_date, to_date, supplierLabe
   doc.text(totals.ret.toFixed(2),      cols[6].x + 2, y, { width: cols[6].w - 4, align: 'right', lineBreak: false });
   doc.text(totals.rec.toFixed(2),      cols[7].x + 2, y, { width: cols[7].w - 4, align: 'right', lineBreak: false });
   doc.text(totals.pending.toFixed(2),  cols[8].x + 2, y, { width: cols[8].w - 4, align: 'right', lineBreak: false });
+
+  stampPdfFootersOnAllPages(doc, footerOpts);
+  doc.flushPages();
+  doc.end();
+}
+
+// --- generateRecoverySummaryPDF ----------------------------------------------
+
+function generateRecoverySummaryPDF(res, { rows, totals, from_date, to_date, deliveryLabel, company }) {
+  const doc = new PDFDocument({ margin: 40, size: 'A4', bufferPages: true });
+  doc.pipe(res);
+
+  const companyName = company?.name || 'Medivance';
+  const left = 40, right = doc.page.width - 40, contentWidth = right - left;
+  const footerOpts = { left, right, contentWidth, companyName };
+
+  let y = drawReportHeader(doc, {
+    company, title: 'RECOVERY SUMMARY', subtitle: 'Totals by Delivery By', left, right, contentWidth,
+  });
+
+  y = drawFilterBox(doc, {
+    left, contentWidth, y,
+    filters: [
+      `Period: ${from_date ? formatDatePKT(from_date) : 'Beginning'}  to  ${to_date ? formatDatePKT(to_date) : 'Present'}`,
+      `Delivery By: ${deliveryLabel}`,
+    ],
+  });
+
+  const cols = buildPdfColumns(left, contentWidth, [
+    { label: 'Sr',          w: 20 },
+    { label: 'Delivery By', w: 'flex' },
+    { label: 'Invoices',    w: 42, align: 'right' },
+    { label: 'Gross Sale',  w: 62, align: 'right' },
+    { label: 'Return',      w: 54, align: 'right' },
+    { label: 'Net Sale',    w: 62, align: 'right' },
+    { label: 'Discount',    w: 52, align: 'right' },
+    { label: 'Recovered',   w: 62, align: 'right' },
+    { label: 'Balance Due', w: 64, align: 'right' },
+  ]);
+  const pageBottom = getPdfContentBottom(doc);
+  // Negative amounts (a customer left in credit by returns) in brackets.
+  const amt = (v) => { const n = parseFloat(v) || 0; return n < 0 ? `(${Math.abs(n).toFixed(2)})` : n.toFixed(2); };
+
+  function drawHdr(yy) {
+    doc.moveTo(left, yy).lineTo(right, yy).lineWidth(1).strokeColor('#000').stroke();
+    doc.font('Helvetica-Bold').fontSize(TABLE_HDR_FONT_SIZE).fillColor('#000');
+    cols.forEach(c =>
+      doc.text(c.label, c.x + 2, yy + TABLE_TOP_PAD, { width: c.w - 4, align: c.align, lineBreak: false })
+    );
+    doc.moveTo(left, yy + TABLE_HDR_H).lineTo(right, yy + TABLE_HDR_H).stroke();
+    return yy + TABLE_HDR_H;
+  }
+
+  y = drawHdr(y);
+  rows.forEach((row, i) => {
+    const cells = [
+      String(i + 1),
+      row.delivery_by_name || 'Not assigned',
+      String(row.invoices),
+      amt(row.gross_sale),
+      parseFloat(row.return_amount) > 0 ? amt(row.return_amount) : '-',
+      amt(row.net_sale),
+      parseFloat(row.discount) > 0 ? amt(row.discount) : '-',
+      amt(row.recovered_amount),
+      amt(row.balance_due),
+    ];
+    doc.font('Helvetica').fontSize(TABLE_FONT_SIZE);
+    const rowH = measureRowHeight(doc, cells.map((t, k) => ({ text: t, width: cols[k].w - 4 })), TABLE_MIN_ROW);
+    if (y + rowH > pageBottom) { doc.addPage(); y = doc.page.margins.top; y = drawHdr(y); }
+
+    doc.font('Helvetica').fontSize(TABLE_FONT_SIZE).fillColor('#000');
+    cells.forEach((t, k) => {
+      const wraps = k === 1; // the name may wrap; numbers never do
+      doc.text(t, cols[k].x + 2, y + TABLE_TOP_PAD,
+        wraps ? { width: cols[k].w - 4 } : { width: cols[k].w - 4, align: cols[k].align, lineBreak: false });
+    });
+    y += rowH;
+  });
+
+  doc.moveTo(left, y).lineTo(right, y).stroke();
+  y += 8;
+  y = ensureSpace(doc, y, 24);
+
+  doc.font('Helvetica-Bold').fontSize(TABLE_FONT_SIZE);
+  const tot = [
+    [1, 'TOTAL'], [2, String(totals.invoices)], [3, amt(totals.gross_sale)], [4, amt(totals.return_amount)],
+    [5, amt(totals.net_sale)], [6, amt(totals.discount)], [7, amt(totals.recovered_amount)], [8, amt(totals.balance_due)],
+  ];
+  tot.forEach(([k, t]) => doc.text(t, cols[k].x + 2, y,
+    { width: cols[k].w - 4, align: k === 1 ? 'left' : 'right', lineBreak: false }));
 
   stampPdfFootersOnAllPages(doc, footerOpts);
   doc.flushPages();

@@ -4,7 +4,7 @@ const db      = require('../config/db');
 const auth    = require('../middleware/auth');
 const { logAudit } = require('../middleware/auditLog');
 const { todayPKT, formatDatePKT, addMonthsPKT } = require('../utils/dateUtils');
-const { assertSelectableEmployee } = require('../utils/masterEmployees');
+const { assertSelectableEmployee, toEmployeeId } = require('../utils/masterEmployees');
 const { fmtPKR } = require('../utils/salaryAdvances');
 
 // ─── Recovery lifecycle (post 2026-08 refactor) ────────────────────────────
@@ -430,10 +430,45 @@ async function validateReturnExpiries(conn, return_items, isAdmin) {
   return warnings;
 }
 
+// ─── Delivery By on a detailed recovery ────────────────────────────────────
+// Delivery By lives on the invoice only (sales.delivery_by). A recovery may
+// set it while the invoice has no recoveries yet, or fill it while it is
+// empty; once set and recovered against, it is fixed, because every report
+// and the payroll target credit ALL of the invoice's entries to it.
+// `sale` must already be locked FOR UPDATE by the caller. Returns null when
+// nothing changes, else { to, fromName, toName } for the caller to write
+// after its own validation.
+async function resolveDeliveryByChange(conn, sale, body) {
+  if (!Object.prototype.hasOwnProperty.call(body || {}, 'delivery_by')) return null;
+  const current = toEmployeeId(sale.delivery_by);
+  if (toEmployeeId(body.delivery_by) === current) return null;
+
+  if (current !== null) {
+    const [[{ n }]] = await conn.query('SELECT COUNT(*) AS n FROM recoveries WHERE sale_id=?', [sale.id]);
+    if (n > 0) {
+      throw Object.assign(new Error(
+        `Delivery By on invoice ${sale.invoice_no} can't be changed after its first recovery.`
+      ), { status: 409, code: 'DELIVERY_BY_LOCKED' });
+    }
+  }
+
+  const to = await assertSelectableEmployee(conn, body.delivery_by, { label: 'Delivery By' });
+  const ids = [current, to].filter(Boolean);
+  const [people] = ids.length
+    ? await conn.query('SELECT id, name FROM employees WHERE id IN (?)', [ids])
+    : [[]];
+  const nameOf = (id) => people.find(p => p.id === id)?.name || null;
+  return { to, fromName: nameOf(current), toName: nameOf(to) };
+}
+
 
 // ═══════════════════════════════════════════════════════════════════════════
 // READ endpoints
 // ═══════════════════════════════════════════════════════════════════════════
+// The person on a recovery is always its invoice's Delivery By
+// (sales.delivery_by), returned as `delivery_by_name`. `salesman_name` carries
+// the same value for clients deployed before 2026-12; remove it with the
+// recoveries.salesman_id column.
 
 router.get('/', auth, async (req, res) => {
   try {
@@ -441,11 +476,12 @@ router.get('/', auth, async (req, res) => {
       SELECT r.*, s.invoice_no, s.date as sale_date, s.total_amount as invoice_total,
              s.total_recovered as invoice_total_recovered, s.pending_amount as invoice_pending_amount,
              s.recovery_status as invoice_recovery_status,
-             c.name as customer_name, e.name as salesman_name
+             c.name as customer_name, s.delivery_by,
+             d.name as delivery_by_name, d.name as salesman_name
       FROM recoveries r
       JOIN sales s ON r.sale_id = s.id
       JOIN customers c ON s.customer_id = c.id
-      LEFT JOIN employees e ON r.salesman_id = e.id
+      LEFT JOIN employees d ON s.delivery_by = d.id
       ORDER BY r.date DESC, r.id DESC
     `);
     res.json(rows);
@@ -458,9 +494,10 @@ router.get('/history/:saleId', auth, async (req, res) => {
     const [rows] = await db.query(
       `SELECT r.id, r.date, r.notes, r.total_discount, r.total_return_amount,
               r.net_collectible, r.net_collected, r.pending_amount, r.created_at,
-              e.name as salesman_name
+              d.name as delivery_by_name, d.name as salesman_name
        FROM recoveries r
-       LEFT JOIN employees e ON r.salesman_id = e.id
+       JOIN sales s ON s.id = r.sale_id
+       LEFT JOIN employees d ON s.delivery_by = d.id
        WHERE r.sale_id=?
        ORDER BY r.date ASC, r.id ASC`,
       [req.params.saleId]
@@ -524,11 +561,12 @@ router.get('/:id', auth, async (req, res) => {
       SELECT r.*, s.invoice_no, s.date as sale_date, s.total_amount as invoice_total,
              s.total_recovered as invoice_total_recovered, s.pending_amount as invoice_pending_amount,
              s.recovery_status as invoice_recovery_status,
-             c.name as customer_name, e.name as salesman_name
+             c.name as customer_name, s.delivery_by,
+             d.name as delivery_by_name, d.name as salesman_name
       FROM recoveries r
       JOIN sales s ON r.sale_id = s.id
       JOIN customers c ON s.customer_id = c.id
-      LEFT JOIN employees e ON r.salesman_id = e.id
+      LEFT JOIN employees d ON s.delivery_by = d.id
       WHERE r.id=?`, [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ message: 'Recovery not found' });
     const [recItems] = await db.query(
@@ -647,10 +685,10 @@ async function settleQuickRecoveryEntry(conn, entry, date) {
   // finalized inside rebuildSaleFromRecoveries below).
   const [ins] = await conn.query(
     `INSERT INTO recoveries
-       (sale_id, salesman_id, date, notes, total_discount,
+       (sale_id, date, notes, total_discount,
         total_return_amount, net_collectible, net_collected, pending_amount)
-     VALUES (?,?,?,?,?,?,?,?,?)`,
-    [sale.id, sale.delivery_by || null, date, 'Quick Recovery',
+     VALUES (?,?,?,?,?,?,?,?)`,
+    [sale.id, date, 'Quick Recovery',
      discount, 0, netCollectible, recoveredAmount, 0]
   );
   const recoveryId = ins.insertId;
@@ -843,7 +881,7 @@ router.post('/bulk', auth, async (req, res) => {
 // POST / — Detailed recovery / return
 // ═══════════════════════════════════════════════════════════════════════════
 // Body: {
-//   sale_id, salesman_id, date, notes,
+//   sale_id, delivery_by, date, notes,
 //   recovery_items: [{ sale_item_id, product_id, batch_no, original_total,
 //                      discount_given, final_amount, product_name }],
 //   return_items:   [{ sale_item_id, product_id, batch_no, qty_returned,
@@ -852,13 +890,20 @@ router.post('/bulk', auth, async (req, res) => {
 // }
 // All returns must reference sale_items belonging to `sale_id`. Cross-
 // invoice returns are rejected in `validateRecoveryPayload`.
+//
+// Delivery By is stored on the invoice only (sales.delivery_by; owner
+// decision 2026-12-01). `delivery_by` in the body sets the invoice's Delivery
+// By while the invoice has no recoveries yet, or fills it when it is empty;
+// once set, a later recovery cannot change it (409 DELIVERY_BY_LOCKED).
+// Omitted = unchanged. The old `salesman_id` field is ignored, and new
+// entries leave recoveries.salesman_id empty (column kept until it is dropped).
 
 router.post('/', auth, async (req, res) => {
   const conn = await db.getConnection();
   await conn.beginTransaction();
   try {
     const {
-      sale_id, salesman_id, date, notes,
+      sale_id, date, notes,
       recovery_items, return_items, amount_recovered,
     } = req.body;
     if (!sale_id || !date) {
@@ -883,12 +928,7 @@ router.post('/', auth, async (req, res) => {
       }
     }
 
-    // An inactive person is accepted only if they are already on the invoice:
-    // its Delivery By (a recovery stays credited to the original supplier) or
-    // its Salesman (Quick Return credits the invoice's salesman).
-    const recoveryPersonId = await assertSelectableEmployee(conn, salesman_id, {
-      label: 'supplier', keepIds: [currentSale.delivery_by, currentSale.salesman_id],
-    });
+    const deliveryByChange = await resolveDeliveryByChange(conn, currentSale, req.body);
 
     const isAdmin = req.user?.role === 'admin';
     const expiryWarnings = await validateReturnExpiries(conn, return_items, isAdmin);
@@ -948,14 +988,18 @@ router.post('/', auth, async (req, res) => {
       });
     }
 
+    if (deliveryByChange) {
+      await conn.query('UPDATE sales SET delivery_by=? WHERE id=?', [deliveryByChange.to, currentSale.id]);
+    }
+
     // Insert the recovery event. Per-event snapshot columns are finalized
     // by rebuildSaleFromRecoveries below.
     const [ins] = await conn.query(
       `INSERT INTO recoveries
-         (sale_id, salesman_id, date, notes, total_discount,
+         (sale_id, date, notes, total_discount,
           total_return_amount, net_collectible, net_collected, pending_amount)
-       VALUES (?,?,?,?,?,?,?,?,?)`,
-      [sale_id, recoveryPersonId, date, notes || null,
+       VALUES (?,?,?,?,?,?,?,?)`,
+      [sale_id, date, notes || null,
        eventDiscount, eventReturnAmount, netCollectible, recoveredAmount, 0]
     );
     const recoveryId = ins.insertId;
@@ -1055,6 +1099,11 @@ router.post('/', auth, async (req, res) => {
     await logAudit(req, 'CREATE', 'recovery', recoveryId,
       `Recovery on invoice ${currentSale.invoice_no}: discount ${eventDiscount}, returns ${eventReturnAmount}, recovered ${recoveredAmount}, pending ${summary.pending}, status ${summary.status}`
     );
+    if (deliveryByChange) {
+      await logAudit(req, 'UPDATE', 'sales', currentSale.id,
+        `Delivery By on invoice ${currentSale.invoice_no} ${deliveryByChange.fromName ? `changed from ${deliveryByChange.fromName}` : 'set'} to ${deliveryByChange.toName || 'none'} with recovery ${recoveryId}`
+      );
+    }
     res.status(201).json({
       id: recoveryId,
       net_collectible: summary.netCollectible,
@@ -1068,7 +1117,10 @@ router.post('/', auth, async (req, res) => {
   } catch (err) {
     await conn.rollback();
     console.error(err);
-    res.status(err.status || 500).json({ message: err.message });
+    res.status(err.status || 500).json({
+      message: err.message,
+      ...(err.status && typeof err.code === 'string' && !err.code.startsWith('ER_') ? { code: err.code } : {}),
+    });
   } finally { conn.release(); }
 });
 
@@ -1216,6 +1268,8 @@ router.put('/:id', auth, async (req, res) => {
       ), { status: 400 });
     }
 
+    // salesman_id is the legacy per-entry person: re-inserted unchanged so an
+    // edit never erases it before the column is dropped. Nothing reads it.
     await conn.query(
       `INSERT INTO recoveries
          (id, sale_id, salesman_id, date, notes, total_discount,

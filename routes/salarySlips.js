@@ -84,9 +84,12 @@ function parseJsonColumn(value) {
 //                returns reduce it.
 //
 //   Supplier  -> SUM(recoveries.net_collected) for recoveries DATED in the
-//                month. A supplier's job is collection, not invoicing, so his
-//                target is measured by what he brought in that month
+//                month on invoices whose Delivery By (sales.delivery_by) is
+//                this person. A supplier's job is collection, not invoicing,
+//                so his target is measured by what he brought in that month
 //                regardless of which month the underlying invoice belongs to.
+//                Delivery By lives on the invoice only (owner decision
+//                2026-12-01); recoveries.salesman_id is no longer read.
 //
 // Either way the month filter is applied to the source row's own `date`, so a
 // September slip only ever counts September activity.
@@ -130,7 +133,8 @@ async function computeTargetAchieved(conn, employee, month) {
     const [[row]] = await conn.query(`
       SELECT COALESCE(SUM(r.net_collected), 0) AS achieved
         FROM recoveries r
-       WHERE r.salesman_id = ?
+        JOIN sales s ON s.id = r.sale_id
+       WHERE s.delivery_by = ?
          AND DATE_FORMAT(r.date, '%Y-%m') = ?
     `, [employee.master_employee_id, month]);
     return {

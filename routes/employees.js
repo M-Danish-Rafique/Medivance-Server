@@ -13,15 +13,16 @@ function normalizeCNIC(cnic) {
 
 const ROLES = ['Salesman', 'Supplier'];
 
-// The one definition of "in use": the person is on a sale (as salesman or
-// Delivery By) or on a recovery. The list's in_use flag, the role-change guard
+// The one definition of "in use": the person is on a sale as salesman or
+// Delivery By. A recovery's person is its invoice's Delivery By, so recoveries
+// need no clause of their own (the legacy recoveries.salesman_id is not read;
+// its FK is ON DELETE SET NULL). The list's in_use flag, the role-change guard
 // on PUT and the DELETE 409 all use this, so they can never disagree. `e` is
-// the employees alias. Three EXISTS rather than one OR, so each can use its
+// the employees alias. Two EXISTS rather than one OR, so each can use its
 // column's index.
 const IN_USE_SQL = `(
   EXISTS (SELECT 1 FROM sales s WHERE s.salesman_id = e.id)
   OR EXISTS (SELECT 1 FROM sales s WHERE s.delivery_by = e.id)
-  OR EXISTS (SELECT 1 FROM recoveries r WHERE r.salesman_id = e.id)
 )`;
 
 // Locks the row first, then reads in_use. The lock is taken before the

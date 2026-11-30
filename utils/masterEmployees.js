@@ -2,9 +2,9 @@ const { nowPKT } = require('./dateUtils');
 
 // ─── Master Data employees (`employees`) ───────────────────────────────────
 // Salesmen and Suppliers (a Supplier is the delivery / recovery person). They
-// are referenced by sales.salesman_id, sales.delivery_by and
-// recoveries.salesman_id, and an HR profile may point at one through
-// hr_employees.master_employee_id.
+// are referenced by sales.salesman_id and sales.delivery_by (the only place a
+// recovery's person is stored; recoveries.salesman_id is legacy and unread),
+// and an HR profile may point at one through hr_employees.master_employee_id.
 //
 // Status rules (product decision 2026-10-07):
 //   - An Inactive person is never offered as a choice in a picker, and a write
